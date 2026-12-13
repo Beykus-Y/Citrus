@@ -18,12 +18,11 @@ func setsockopt(rc syscall.RawConn, addr string) error {
 		isIPv6 = false
 	}
 
+	// No SO_REUSEADDR (see sockopt.UDPReuseaddr): the UDP listener shares its
+	// port through sockopt.RawConnReuseport, and Go sets it on the TCP
+	// listener before the bind.
 	rc.Control(func(fd uintptr) {
-		err = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_REUSEADDR, 1)
-
-		if err == nil {
-			err = syscall.SetsockoptInt(int(fd), syscall.SOL_IP, syscall.IP_TRANSPARENT, 1)
-		}
+		err = syscall.SetsockoptInt(int(fd), syscall.SOL_IP, syscall.IP_TRANSPARENT, 1)
 		if err == nil && isIPv6 {
 			err = syscall.SetsockoptInt(int(fd), syscall.SOL_IPV6, IPV6_TRANSPARENT, 1)
 		}

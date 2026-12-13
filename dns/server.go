@@ -157,14 +157,10 @@ func ReCreateServer(addr string, lc C.InboundListenConfig, service resolver.Serv
 	server = newServer(service)
 
 	go func() {
-		p, err := lc.ListenPacket(context.Background(), "udp", addr)
+		p, err := listenUDP(lc, addr)
 		if err != nil {
 			log.Errorln("Start DNS server(UDP) error: %s", err.Error())
 			return
-		}
-
-		if err := sockopt.UDPReuseaddr(p); err != nil {
-			log.Warnln("Failed to Reuse UDP Address: %s", err)
 		}
 
 		log.Infoln("DNS server(UDP) listening at: %s", p.LocalAddr().String())
@@ -192,4 +188,19 @@ func ReCreateServer(addr string, lc C.InboundListenConfig, service resolver.Serv
 		_ = server.tcpServer.ActivateAndServe()
 	}()
 
+}
+
+// listenUDP binds the UDP socket of the listener. It stands apart from
+// ReCreateServer so that a test can check this socket without the global
+// server, whose fields the serving goroutines set.
+func listenUDP(lc C.InboundListenConfig, addr string) (net.PacketConn, error) {
+	p, err := lc.ListenPacket(context.Background(), "udp", addr)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := sockopt.UDPReuseaddr(p); err != nil {
+		log.Warnln("Failed to Reuse UDP Address: %s", err)
+	}
+	return p, nil
 }
