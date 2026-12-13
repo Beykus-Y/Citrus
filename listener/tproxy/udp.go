@@ -6,7 +6,9 @@ import (
 
 	"github.com/metacubex/mihomo/adapter/inbound"
 	"github.com/metacubex/mihomo/common/pool"
+	"github.com/metacubex/mihomo/common/sockopt"
 	C "github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/log"
 	"github.com/metacubex/mihomo/transport/socks5"
 
 	"golang.org/x/exp/slices"
@@ -61,6 +63,10 @@ func NewUDP(addr string, tunnel C.Tunnel, additions ...inbound.Addition) (*UDPLi
 	err = setsockopt(rc, addr)
 	if err != nil {
 		return nil, err
+	}
+
+	if err := sockopt.RawConnReuseport(rc); err != nil {
+		log.Warnln("Failed to Reuse UDP Address: %s", err)
 	}
 
 	go func() {

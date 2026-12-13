@@ -3,6 +3,7 @@
 package tproxy
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -50,7 +51,22 @@ func dialUDP(network string, lAddr, rAddr netip.AddrPort) (uc *net.UDPConn, err 
 		return nil, err
 	}
 
-	if err = syscall.Bind(fd, lSockAddr); err != nil {
+	err = syscall.Bind(fd, lSockAddr)
+	if errors.Is(err, syscall.EADDRINUSE) {
+		// lAddr can be the port of one of our UDP listeners on an address
+		// that covers it (DNS on 0.0.0.0:53, a client asking 8.8.8.8:53),
+		// and they share their port with sockets of the same user through
+		// SO_REUSEPORT. It is set on this retry alone: the replies that set
+		// it join one reuseport group per destination, and kernels without
+		// the 2019 fix "udp: correct reuseport selection with connected
+		// sockets" can hand the datagram of one client to the reply socket
+		// of another.
+		if err = syscall.SetsockoptInt(fd, syscall.SOL_SOCKET, unix.SO_REUSEPORT, 1); err != nil {
+			return nil, err
+		}
+		err = syscall.Bind(fd, lSockAddr)
+	}
+	if err != nil {
 		return nil, err
 	}
 
