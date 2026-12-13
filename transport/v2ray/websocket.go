@@ -510,7 +510,7 @@ func StreamWebsocketConn(ctx context.Context, conn net.Conn, c *WebsocketConfig)
 }
 
 func newWebsocketConn(conn net.Conn, state ws.State) *websocketConn {
-	controlHandler := wsutil.ControlFrameHandler(conn, state)
+	controlHandler := limitControlFrame(wsutil.ControlFrameHandler(conn, state))
 	return &websocketConn{
 		Conn:  conn,
 		state: state,
@@ -523,6 +523,22 @@ func newWebsocketConn(conn net.Conn, state ws.State) *websocketConn {
 		},
 		controlHandler: controlHandler,
 		rawWriter:      N.NewExtendedWriter(conn),
+	}
+}
+
+// limitControlFrame rejects a control frame whose declared payload is longer
+// than RFC 6455 allows (125 bytes) before handler sees it. The reader skips
+// the header check, and the wsutil control handler allocates the declared
+// length up front, so an oversized ping or close frame from the peer would
+// otherwise make the process allocate as much memory as the peer claims.
+// It guards both paths: control frames read by Read and those received in
+// the middle of a fragmented message (OnIntermediate).
+func limitControlFrame(handler wsutil.FrameHandlerFunc) wsutil.FrameHandlerFunc {
+	return func(h ws.Header, r io.Reader) error {
+		if h.Length > ws.MaxControlFramePayloadSize {
+			return ws.ErrProtocolControlPayloadOverflow
+		}
+		return handler(h, r)
 	}
 }
 
