@@ -131,6 +131,13 @@ jobs:
       - name: Test
         run: go test ./... -v -count=1
 
+      # Tests that need root skip in the step above: a socket of another user
+      # trying to take a listener's port, IP_TRANSPARENT. -exec runs only the
+      # test binaries as root, so the cached Go files stay the runner's.
+      - name: Test as root
+        if: ${{ runner.os == 'Linux' }}
+        run: go test -exec sudo ./common/sockopt/ ./dns/ ./listener/tproxy/ -v -count=1
+
       - name: Test with tag with_gvisor
         run: go test ./... -v -count=1 -tags "with_gvisor"
   race:
