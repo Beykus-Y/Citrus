@@ -100,8 +100,8 @@ jobs:
       # protocols that failed, at most two of them (more is not noise), and
       # the gate decides on all the repetitions. From 2026-10-30 to 2026-12-03
       # 5 of 33 nightly gates failed, each on one ratio of one protocol
-      # (REALITY single-stream upload or Hysteria2 idle memory) within the
-      # spread of the passing runs. A run of Citrus without a number fails at
+      # (REALITY single-stream upload or Hysteria2 idle memory), on code that
+      # passed on the other nights. A run of Citrus without a number fails at
       # once.
       - name: Gate on the Citrus/mihomo ratios
         working-directory: test/bench/compare

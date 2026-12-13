@@ -182,10 +182,11 @@ again before the job fails: `cmp gate -retry` names the protocols that failed
 (`REP_FROM=3`, at most two protocols) and gates once more on all the
 repetitions. From 2026-10-30 to 2026-12-03, 5 of 33 nightly gates failed, each
 on one ratio of one protocol (REALITY single-stream upload, Hysteria2 idle
-memory) within the spread of the passing runs. The table is in the job summary,
-the run (`runs/`, `tables.md`, `ratios.json` with this run's ratios) in the
-`perf-results` artifact. To move the baseline after an intended change, take
-the ratios of a few runs (their `ratios.json`) and commit the lower values.
+memory), on code that passed on the other nights. The table is in the job
+summary, the run (`runs/`, `tables.md`, `ratios.json` with this run's ratios)
+in the `perf-results` artifact. To move the baseline after an intended change,
+take the ratios of a few runs (their `ratios.json`) and commit the lower
+values.
 
 ## Caveats
 
