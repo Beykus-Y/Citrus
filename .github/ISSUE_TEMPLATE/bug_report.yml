@@ -1,83 +1,69 @@
 name: Bug report
-description: Create a report to help us improve
+description: A problem in the Citrus core. On a server, only when nothing but mikan or Citrus is installed on it.
 title: "[Bug] "
 labels: ["bug"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        > ⛔ **On a server, support only when nothing but mikan or Citrus itself is installed on it.**
+        > If the server also runs anything else (another panel such as 3x-ui, Marzban or Remnawave, Xray or sing-box, Amnezia, WireGuard, OpenVPN or Outline, websites, bots, other containers or services), there is no support.
+        >
+        > ⛔ **На сервере поддержка только если на нём нет ничего, кроме mikan или самого Citrus.**
+        > Если на сервере есть что-то ещё (другая панель вроде 3x-ui, Marzban или Remnawave, Xray или sing-box, Amnezia, WireGuard, OpenVPN или Outline, сайты, боты, другие контейнеры или сервисы), поддержки не будет.
+
+        Problems with the mikan panel, its nodes or subscriptions go to [mikan](https://github.com/Miroshka000/mikan/issues/new/choose). This tracker is for the core itself.
   - type: checkboxes
     id: ensure
     attributes:
-      label: Verify steps
-      description: "
-在提交之前，请确认
-Please verify that you've followed these steps
-"
+      label: Before you submit
       options:
-        - label: "
-确保你使用的是**本仓库**最新的 Citrus main 或 dev 版本
-Ensure you are using the latest Citrus build from the main or dev branch of **this repository**.
-"
+        - label: "**If Citrus runs on a server, nothing but mikan or Citrus is installed on it.** Otherwise there is no support. / **Если Citrus работает на сервере, на нём нет ничего, кроме mikan или Citrus.** Иначе поддержки не будет."
           required: true
-        - label: "
-如果你可以自己 debug 并解决的话，提交 PR 吧
-Is this something you can **debug and fix**? Send a pull request! Bug fixes and documentation fixes are welcome.
-"
-          required: false
-        - label: "
-我已经在 [Issue Tracker](https://github.com/getmikan/Citrus/issues) 中找过我要提出的问题
-I have searched the [issue tracker](https://github.com/getmikan/Citrus/issues) for a related issue.
-"
+        - label: I use the latest release or `main` build of **this repository**, not a fork or upstream mihomo.
           required: true
-        - label: "
-我已经使用 main 分支版本测试过，问题依旧存在
-I have tested using the main branch, and the issue still exists.
-"
+        - label: I searched the [existing issues](https://github.com/getmikan/Citrus/issues?q=is%3Aissue) and found nothing about this.
           required: true
-        - label: "
-我已经仔细看过 [Documentation](https://wiki.metacubex.one/) 并无法自行解决问题
-I have read the [documentation](https://wiki.metacubex.one/) and was unable to solve the issue.
-"
-          required: true
-        - label: "
-这是本仓库 Citrus 核心的问题
-This report concerns the Citrus core built from this repository.
-"
+        - label: I read the [documentation](https://getmikan.github.io/Citrus/en/) and the [configuration reference](https://github.com/getmikan/Citrus/blob/main/docs/config.yaml) and could not solve it.
           required: true
   - type: input
+    id: version
     attributes:
       label: Citrus version
-      description: "use `citrus -v`"
+      description: "The output of `citrus -v`."
     validations:
       required: true
   - type: dropdown
-    id: os
+    id: platform
     attributes:
-      label: What OS are you seeing the problem on?
+      label: Where Citrus runs
       multiple: true
       options:
-        - macOS
+        - Server, inside mikan
+        - Server, on its own
+        - Linux desktop
         - Windows
-        - Linux
-        - OpenBSD/FreeBSD
-  - type: textarea
-    attributes:
-      render: yaml
-      label: "Citrus config"
-      description: "
-在下方附上 Citrus core 配置文件，请确保配置文件中没有敏感信息（比如：服务器地址，密码，端口等）
-Paste the Citrus core configuration file below, please make sure that there is no sensitive information in the configuration file (e.g., server address/url, password, port)
-"
+        - macOS
+        - Android
+        - FreeBSD or OpenBSD
     validations:
       required: true
   - type: textarea
+    id: config
     attributes:
-      render: shell
-      label: Citrus log
-      description: "
-在下方附上 Citrus Core 的日志，log level 使用 DEBUG
-Paste the Citrus core log below with the log level set to `DEBUG`.
-"
+      label: Citrus config
+      description: "The configuration without secrets: remove server addresses, passwords, UUIDs and keys. Not needed when Citrus runs inside mikan."
+      render: yaml
   - type: textarea
+    id: log
     attributes:
-      label: Description
+      label: Citrus log
+      description: "The log with `log-level: debug`."
+      render: shell
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what happened instead.
     validations:
       required: true
