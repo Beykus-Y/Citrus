@@ -13,6 +13,10 @@ here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../../.." && pwd)
 
 REPS=${REPS:-3}
+# REP_FROM: number of the first repetition. A run into the OUT of an earlier
+# one, with REP_FROM past its last repetition, adds to its runs/ instead of
+# replacing them (the CI perf check measures a failed protocol again so).
+REP_FROM=${REP_FROM:-1}
 SERVERS=${SERVERS:-"xray singbox mihomo citrus"}
 PROTOS=${PROTOS:-"reality reality-x25519 reality-tlsin xhttp trojan ss2022 hy2 tuic anytls"}
 # Combinations a server cannot do beyond the inbounds it lacks (those are
@@ -106,6 +110,9 @@ cgdir() {
 client_cg=$(cgdir "$client")
 sink_cg=$(cgdir "$sink")
 
+# the environment of the first repetitions stays in env.txt
+envtxt=$OUT/env.txt
+[ "$REP_FROM" = 1 ] || envtxt=$OUT/env-rep$REP_FROM.txt
 {
 	echo "date: $(date -u +%FT%TZ)"
 	echo "citrus: $(docker run --rm "$IMAGE" /opt/bin/citrus -v | head -1)"
@@ -119,7 +126,7 @@ sink_cg=$(cgdir "$sink")
 	echo "skip: $SKIP"
 	echo "params: reps $REPS, window $DUR, ramp $RAMP, idle $IDLE, protos [$PROTOS], servers [$SERVERS]"
 	if [ "${BUILD:-}" = host ]; then echo "images: host $(go version 2>/dev/null | cut -d" " -f3) (build), $ALPINE_IMAGE (runtime)"; else echo "images: $GO_IMAGE (build), $ALPINE_IMAGE (runtime)"; fi
-} | tee "$OUT/env.txt"
+} | tee "$envtxt"
 
 # server_cfg server proto: the server's config file for the protocol, if it
 # has such an inbound (cmp gen writes none otherwise).
@@ -181,7 +188,7 @@ if [ -n "${PPROF:-}" ]; then
 fi
 
 read -r -a servers <<<"$SERVERS"
-for rep in $(seq 1 "$REPS"); do
+for rep in $(seq "$REP_FROM" $((REP_FROM + REPS - 1))); do
 	for proto in $PROTOS; do
 		# rotate the server order every repetition, so drift (thermal, the host)
 		# does not always hit the same server
