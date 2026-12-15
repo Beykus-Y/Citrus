@@ -291,6 +291,9 @@ func startMihomo(t *testing.T, cfg obj, port int) {
 	writeJSON(t, p, cfg)
 	logPath := start(t, "mihomo-client", mihomoBin, "-d", dir, "-f", p)
 	waitPort(t, port)
+	// Upstream mihomo has no GET /healthz (see waitRunning) and logs nothing
+	// when its tunnel starts running: wait for the provider step, then give
+	// the tunnel a moment.
 	waitLog(t, logPath, "Start initial compatible provider")
 	time.Sleep(300 * time.Millisecond)
 }
