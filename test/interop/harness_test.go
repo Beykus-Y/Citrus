@@ -499,6 +499,37 @@ func waitLog(t *testing.T, path, marker string) {
 	t.Fatalf("%s never logged %q", path, marker)
 }
 
+// waitRunning waits until the Citrus controller at addr answers GET /healthz
+// with 200: the tunnel runs and takes connections.
+func waitRunning(t *testing.T, addr, secret string) {
+	t.Helper()
+	c := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	last := "no answer"
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		req, err := http.NewRequest(http.MethodGet, "http://"+addr+"/healthz", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if secret != "" {
+			req.Header.Set("Authorization", "Bearer "+secret)
+		}
+		resp, err := c.Do(req)
+		if err != nil {
+			last = err.Error()
+		} else {
+			body, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				return
+			}
+			last = fmt.Sprintf("%d %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("the tunnel never ran: GET http://%s/healthz: %s", addr, last)
+}
+
 func waitPort(t *testing.T, port int) {
 	t.Helper()
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
@@ -603,15 +634,27 @@ func runCitrus(t *testing.T, role string, cfg obj, wait func()) string {
 	t.Helper()
 	dir := caseDir(t, role)
 	p := filepath.Join(dir, "config.yaml")
+	// The controller tells when the tunnel runs (GET /healthz): a case that
+	// set none gets one on a free port, in a copy of cfg. Citrus serves a
+	// controller on TCP only with a secret, even on the loopback.
+	cfg = merge(cfg)
+	ctl, _ := cfg["external-controller"].(string)
+	if ctl == "" {
+		ctl = fmt.Sprintf("127.0.0.1:%d", freePort(t))
+		cfg["external-controller"] = ctl
+		if _, ok := cfg["secret"]; !ok {
+			cfg["secret"] = ctlSecret
+		}
+	}
+	secret, _ := cfg["secret"].(string)
 	writeJSON(t, p, cfg)
 	logPath := start(t, role, citrusBin, "-d", dir, "-f", p)
 	wait()
 	// Citrus opens its listeners before the tunnel is running: providers load
-	// in between, and connections that arrive then are dropped (EOF). Wait for
-	// the provider step, then give the tunnel a moment to switch to running,
-	// so neither a pass nor an "expected rejection" comes from startup.
-	waitLog(t, logPath, "Start initial compatible provider")
-	time.Sleep(300 * time.Millisecond)
+	// in between, and a connection that arrives then is closed (EOF) without
+	// a line in the log. Wait until the tunnel runs, so neither a pass nor an
+	// "expected rejection" comes from startup.
+	waitRunning(t, ctl, secret)
 	// A listener that failed to bind leaves the case testing something else
 	// (another process answering on its port), so stop here with the reason.
 	if b, err := os.ReadFile(logPath); err == nil {
