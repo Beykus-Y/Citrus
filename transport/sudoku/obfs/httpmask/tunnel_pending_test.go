@@ -67,13 +67,22 @@ func setPendingLimits(t *testing.T, limit int, timeout time.Duration) {
 }
 
 // answer makes the inner protocol write downlink bytes and pulls them, as a
-// client does after its handshake.
+// client does after its handshake. A pull that waited PullReadTimeout without
+// bytes ends empty and the client pulls again: so does answer, since a busy
+// runner can start the writer after the first pull has given up.
 func answer(t *testing.T, server *TunnelServer, token string, tunnel net.Conn) {
 	t.Helper()
 	go func() { _, _ = tunnel.Write([]byte("server hello")) }()
-	resp, body, _ := doTunnelRequest(t, server, http.MethodGet, "/stream?token="+token)
-	if resp.StatusCode != http.StatusOK || body != "server hello" {
-		t.Fatalf("pull: status %d, body %q", resp.StatusCode, body)
+	var got string
+	for deadline := time.Now().Add(5 * time.Second); got == "" && time.Now().Before(deadline); {
+		resp, body, _ := doTunnelRequest(t, server, http.MethodGet, "/stream?token="+token)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("pull: status %d, body %q", resp.StatusCode, body)
+		}
+		got = body
+	}
+	if got != "server hello" {
+		t.Fatalf("pull: body %q, want %q", got, "server hello")
 	}
 }
 
@@ -101,16 +110,20 @@ func TestTunnelServerCapsPendingSessions(t *testing.T) {
 }
 
 func TestTunnelServerClosesPendingSessionAfterTimeout(t *testing.T) {
-	setPendingLimits(t, 16, 100*time.Millisecond)
+	// The answered session must get its bytes before its own pending deadline:
+	// the timeout leaves a busy runner room for that.
+	const timeout = time.Second
+	setPendingLimits(t, 16, timeout)
 	server := NewTunnelServer(TunnelServerOptions{Mode: "stream", PullReadTimeout: 50 * time.Millisecond})
 
 	pendingToken, pendingTunnel := openTestSession(t, server)
 	defer pendingTunnel.Close()
 	answeredToken, answeredTunnel := openTestSession(t, server)
+	answeredAt := time.Now()
 	defer answeredTunnel.Close()
 	answer(t, server, answeredToken, answeredTunnel)
 
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	for server.sessionHas(pendingToken) && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -123,7 +136,8 @@ func TestTunnelServerClosesPendingSessionAfterTimeout(t *testing.T) {
 		t.Fatal("read on a reaped session succeeded")
 	}
 
-	time.Sleep(200 * time.Millisecond)
+	// past the answered session's own pending deadline
+	time.Sleep(time.Until(answeredAt.Add(timeout + 200*time.Millisecond)))
 	if !server.sessionHas(answeredToken) {
 		t.Fatal("answered session reaped by the pending deadline")
 	}
