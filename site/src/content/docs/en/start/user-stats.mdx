@@ -1,9 +1,11 @@
 ---
 title: User traffic
-description: Per-user traffic accounting for inbounds and its controller API.
+description: How much each user sent, how many connections they hold and where they connect from, and how a panel collects it through the API.
 ---
 
-The core counts the traffic of every inbound user: the pair of the inbound name and the user, as the `IN-NAME` and `IN-USER` rules see them. Connections of an authenticated user are counted: VLESS, Trojan, Hysteria2, TUIC, AnyTLS, multi-user Shadowsocks, SOCKS/HTTP with a password and others. Connections without a user (TUN, redir, anonymous inbounds) are not counted and cost next to nothing.
+The core itself knows how much each user sent, how many connections they have open and which addresses they connect from. A panel does not need to wrap connections in accounting of its own: it only collects the counters through the API every few seconds.
+
+A user here is the pair of the inbound name and the user, as the `IN-NAME` and `IN-USER` rules see them. Connections of an authenticated user are counted: VLESS, Trojan, Hysteria2, TUIC, AnyTLS, multi-user Shadowsocks, SOCKS/HTTP with a password and others. Connections without a user (TUN, redir, anonymous inbounds) are not counted, and accounting costs them next to nothing.
 
 ## What is counted
 
@@ -11,7 +13,7 @@ The core counts the traffic of every inbound user: the pair of the inbound name 
 - Mux sub-streams (sing-mux, XUDP) belong to the user of the connection that carries them.
 - `conns` is the number of the user's open TCP connections and UDP sessions.
 - `ips` lists the addresses the user is connected from, with the number of connections from each and the time of the last connect or disconnect. An address stays listed for a minute after its last connection closes.
-- `lastActive` is the last seen activity (a connection opened or closed, bytes moved by the time of a query); it is accurate to a minute.
+- `lastActive` is the last seen activity: a connection opened or closed, or bytes moved by the time of a query. It is accurate to a minute.
 - `rejected` and `rejectReasons` are the connections refused by the [user's limits](/Citrus/en/start/user-limits/), in total and by reason (`expired`, `quota`, `max-conns`, `max-ips`).
 
 The counters live in memory and start over when the core restarts.
@@ -34,9 +36,9 @@ Parameters (all optional):
 | --- | --- |
 | `inbound` | Only this inbound. |
 | `user` | Only this user. |
-| `reset=true` | Return the bytes since the previous reset and start a new period: "query with reset", as in Xray. Only the filtered users are reset; no byte is lost or returned twice. |
+| `reset=true` | Return the bytes since the previous reset and start a new period ("query with reset", as in Xray). Only the filtered users are reset. No byte is lost or returned twice. |
 
-Without `reset`, `up` and `down` are cumulative since the counter appeared.
+Without `reset`, `up` and `down` add up from the moment the counter appeared.
 
 ```bash
 curl -H "Authorization: Bearer $SECRET" "http://127.0.0.1:9090/traffic/users?inbound=vless-in&reset=true"
@@ -62,7 +64,7 @@ A panel that collects traffic every N seconds calls it with `reset=true` and add
 
 ### `DELETE /connections?inbound=…&user=…`
 
-Closes the connections of a user (or of a whole inbound when only `inbound` is given). Without parameters it closes all connections, as before. To keep a user from connecting again, remove the user from the config or [at runtime](/Citrus/en/start/inbound-users/), or give it an `expire-at` in the past (see [user limits](/Citrus/en/start/user-limits/)).
+Closes the connections of a user (or of a whole inbound when only `inbound` is given). Without parameters it closes all connections, as before. To keep a user from connecting again, remove the user from the config or [at runtime](/Citrus/en/start/inbound-users/), or give them an `expire-at` in the past (see [user limits](/Citrus/en/start/user-limits/)).
 
 ## Go API
 

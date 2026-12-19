@@ -1,16 +1,16 @@
 ---
 title: Inbound users at runtime
-description: Adding, removing and re-keying the users of an inbound without recreating its listener.
+description: How to add or remove a user or change their key without restarting the server and without touching anyone else.
 ---
 
-The users of an inbound from the `listeners:` section can be changed while it runs: the listener is not recreated, the config is not reloaded, and the connections of the other users are not dropped.
+A new person should be able to connect at once, and someone who left should lose access at once. Neither is worth touching a server that everyone else is using. So the users of an inbound from the `listeners:` section can be changed while it runs: the listener is not recreated, the config is not reloaded, and nobody else's connections drop.
 
 - An added user can connect at once.
-- A removed user's established connections are closed (with their mux sub-streams and UDP sessions), new connections are refused, and its [traffic counter](/Citrus/en/start/user-stats/) is dropped once its bytes are drained.
-- Changing a secret (or the VLESS flow) closes the user's connections opened with the old secret; the old secret is no longer accepted.
+- A removed user's established connections are closed, with their mux sub-streams and UDP sessions. New connections are refused, and the user's [traffic counter](/Citrus/en/start/user-stats/) is dropped once its bytes are collected.
+- Changing a secret (or the VLESS flow) closes the user's connections opened with the old secret, and the old secret is no longer accepted.
 - Users whose record did not change notice nothing.
 
-An update is atomic: a handshake sees either the old users or the new ones, and a connection that passed the check with the old key a moment before the change is closed as well.
+An update is atomic: a handshake sees either the old users or the new ones. A connection that passed the check with the old key a moment before the change is closed as well.
 
 ## Supported inbounds
 
@@ -27,14 +27,16 @@ An update is atomic: a handshake sees either the old users or the new ones, and 
 Limits:
 
 - `shadowsocks`: multi-user mode only (`2022-blake3-aes-*` with `users` in the config). The keys are checked as in the config. A change of users restarts the UDP sessions of all users (the client sees a new server session), which Shadowsocks 2022 clients handle.
-- `socks`, `http`, `mixed`: only with `users` of their own in the config. Without `users` the global `authentication` applies, and `users: []` turns authentication off: there is nothing to change. An empty user list set through the API lets nobody in (it does not turn authentication off).
-- The global `authentication` is changed by a config reload, with the same effect on the `socks`, `http` and `mixed` inbounds that use it (and the `socks-port`, `port`, `mixed-port` listeners): the connections of a removed or re-keyed user are closed, and turning authentication on closes the connections let in without it. A reload that leaves a user's password alone keeps its connections.
-- `tuic`: names are stored as lower-case UUIDs (as `IN-USER` sees them).
-- `hysteria2`, `mieru`, `shadowquic` and the others are not supported yet: their libraries swap the user table without synchronization or cannot change it at all. The API answers `409` for them.
+- `socks`, `http`, `mixed`: only with `users` of their own in the config. Without `users` the global `authentication` applies, and `users: []` turns authentication off, so there is nothing to change. An empty user list set through the API lets nobody in; it does not turn authentication off.
+- The global `authentication` is changed by a config reload. The same goes for the `socks`, `http` and `mixed` inbounds that use it, and for the `socks-port`, `port`, `mixed-port` listeners. The connections of a removed or re-keyed user are closed, and turning authentication on closes the connections let in without it. A reload that leaves a user's password alone keeps that user's connections.
+- `tuic`: names are stored as lower-case UUIDs, as `IN-USER` sees them.
+- `hysteria2`, `mieru`, `shadowquic` and the others cannot do this yet: their libraries swap the user table without synchronization or cannot change it at all. The API answers `409` for them.
 
 ## User rules
 
-Through the API every user needs a non-empty unique name and a non-empty unique secret; otherwise the answer is `400` and nothing changes. The config still allows users without a name, except in `socks`, `http`, `mixed` and the global `authentication`: there an empty username is a config error, because the empty name means "no user" to `IN-USER`, the user limits and the closing of sessions.
+Through the API every user needs a non-empty unique name and a non-empty unique secret. Otherwise the answer is `400`, and nothing changes.
+
+The config still allows users without a name, except in `socks`, `http`, `mixed` and the global `authentication`. There an empty username is a config error: to `IN-USER`, the user limits and the closing of sessions, the empty name means "no user".
 
 ## API
 
@@ -46,9 +48,13 @@ Requests go to the `external-controller` with the same `secret` as the rest of t
 | `PUT /inbounds/{name}/users` | Replace all: `{"users": [{"name": "…", "secret": "…", "flow": "…"}]}`. |
 | `POST /inbounds/{name}/users` | Add one: `{"name": "…", "secret": "…"}`. Answers `201`. |
 | `PATCH /inbounds/{name}/users/{user}` | Change the secret and/or flow: `{"secret": "…"}`. The user's connections are closed. |
-| `DELETE /inbounds/{name}/users/{user}` | Remove the user and close its connections. |
+| `DELETE /inbounds/{name}/users/{user}` | Remove the user and close their connections. |
 
-Codes: `404` no such inbound or user; `400` invalid data (an empty or repeated name, a repeated secret, a bad key or flow); `409` the inbound cannot change its users at runtime, the message names its type.
+Response codes:
+
+- `404`: no such inbound or user;
+- `400`: invalid data, such as an empty or repeated name, a repeated secret, a bad key or flow;
+- `409`: the inbound cannot change its users at runtime; the message names its type.
 
 ```bash
 curl -X POST -H "Authorization: Bearer $SECRET" \
@@ -65,9 +71,9 @@ curl -X DELETE -H "Authorization: Bearer $SECRET" \
 
 ## Config reloads
 
-The changes live in memory. The config is the source of truth: the next reload (`PUT /configs`, a restart) sets the users of the config again. A panel that manages users through the API keeps its own list and writes it into the config it applies.
+The changes live in memory, and the config is the source of truth: the next reload (`PUT /configs`, a restart) sets the users of the config again. So a panel that manages users through the API keeps its own list and writes it into the config it applies.
 
-Reloads are gentler too: when an inbound of the new config differs from the running one only in its users, the listener is not recreated; it takes the users of the config in place, and only the connections of the removed and re-keyed users are dropped. When the config of an inbound did not change but its users were changed through the API, the reload restores the users of the config the same way. When anything else changed (port, TLS, transport…), the inbound is recreated as before.
+Reloads take care of connections too. When an inbound of the new config differs from the running one only in its users, the listener is not recreated: it takes the users of the config in place, and only the connections of removed and re-keyed users drop. When the config of an inbound did not change but its users were changed through the API, the reload restores the users of the config the same way. When anything else changed (port, TLS, transport), the inbound is recreated as before.
 
 ## Go API
 

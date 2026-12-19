@@ -1,11 +1,11 @@
 ---
 title: VLESS and Trojan fallbacks
-description: Send traffic that is not VLESS or Trojan on port 443 to a web server by SNI, ALPN and path, as Xray fallbacks do.
+description: How to put VLESS or Trojan on one port with an ordinary website, so browsers and scanners see the site, as Xray fallbacks do.
 ---
 
-A VLESS or Trojan inbound on the plain TCP transport can share its port with a website. After TLS, the listener reads the first bytes of the stream. If they are not a request from one of its users, the stream goes to a local server, such as nginx, together with the bytes already read. A browser or a scanner that opens the address gets that site instead of a closed connection.
+A server that silently closes connections on port 443 looks suspicious. With fallbacks, a VLESS or Trojan inbound shares its port with an ordinary website: a browser or a scanner that opens the address sees the site, and VPN users connect as always.
 
-This is the `fallbacks` option of Xray-core, with the same fields: `name`, `alpn`, `path`, `dest` and `xver`.
+This is how it works. After TLS, the listener reads the first bytes of the stream. If they are not a request from one of its users, the stream goes to a local server, such as nginx, together with the bytes already read. This is the `fallbacks` option of Xray-core, with the same fields: `name`, `alpn`, `path`, `dest` and `xver`.
 
 ```yaml
 listeners:
@@ -47,7 +47,11 @@ The listener reads as little as it needs: one byte for most web traffic, 17 byte
 | `alpn` | the negotiated ALPN, such as `h2` or `http/1.1` | any |
 | `path` | the path of an HTTP/1.x request line: `/api` in `GET /api?x HTTP/1.1`. It must start with `/`. HTTP/2 has no request line, so a `path` never matches h2 | any |
 
-The order of the list does not matter. The fallback is chosen as in Xray: first the `name`, then within it the `alpn`, then the `path`, each falling back to the empty value when nothing matches. A fallback with a `name` inherits the `alpn` and `path` entries of the fallbacks without a `name`, unless it sets the same pair itself. So with `{path: /ws, dest: 10001}` and `{name: blog.example.com, dest: 8082}`, `GET /ws` with the SNI blog.example.com goes to 10001, and the rest of the blog's traffic goes to 8082. Likewise, a fallback with an `alpn` inherits the paths of the fallbacks without an `alpn` under the same `name`. Two fallbacks with the same `name`, `alpn` and `path` are a config error. A stream that matches none is closed. Add a fallback with only `dest` as the default.
+The order of the list does not matter. The fallback is chosen as in Xray: first the `name`, then within it the `alpn`, then the `path`, each falling back to the empty value when nothing matches.
+
+A fallback with a `name` inherits the `alpn` and `path` entries of the fallbacks without a `name`, unless it sets the same pair itself. So with `{path: /ws, dest: 10001}` and `{name: blog.example.com, dest: 8082}`, `GET /ws` with the SNI blog.example.com goes to 10001, and the rest of the blog's traffic goes to 8082. Likewise, a fallback with an `alpn` inherits the paths of the fallbacks without an `alpn` under the same `name`.
+
+Two fallbacks with the same `name`, `alpn` and `path` are a config error. A stream that matches none is closed, so add a fallback with only `dest` as the default.
 
 With an `alpn` in any fallback, the TLS layer offers the listed values and `http/1.1`. Without one, no ALPN is negotiated, as before. A client that offers only ALPNs outside that list fails the handshake. A client that offers `http/1.1` or no ALPN at all connects. The Trojan default `h2, http/1.1` also works.
 
