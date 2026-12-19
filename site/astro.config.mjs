@@ -13,7 +13,7 @@ export default defineConfig({
 	integrations: [
 		starlight({
 			title: 'Citrus',
-			description: 'Ядро VPN-сервиса Mikan: форк mihomo с совместимостью с Xray, пост-квантовым REALITY, учётом и лимитами пользователей, каскадами и метриками. GPL-3.0.',
+			description: 'Citrus\u00a0— ядро mikan, наш форк mihomo для VPN-серверов. Знает каждого пользователя, сам держит лимиты и понимает и Clash-, и Xray-приложения. GPL-3.0.',
 			logo: { src: './src/assets/logo.webp', alt: '' },
 			favicon: '/favicon.png',
 			defaultLocale: 'root',
