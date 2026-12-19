@@ -4,7 +4,7 @@ description: QUIC-входящий на тысяче портов теперь �
 date: 2026-12-05
 ---
 
-Вышел четвёртый бета-релиз [`v1.0.0-beta.4`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.4). Он для тех, кто держит ноды: диапазоны портов QUIC больше не съедают память, а нода не выдаёт свой домен сканерам. Полный список изменений — в [журнале изменений](/Citrus/changelog/).
+Вышел четвёртый бета-релиз [`v1.0.0-beta.4`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.4). Он для тех, кто держит ноды: диапазоны портов QUIC больше не съедают память, а нода не выдаёт свой домен сканерам. Полный список изменений — в [журнале изменений](/Citrus/changelog/).
 
 ## QUIC на диапазоне портов ([#200](https://github.com/getmikan/Citrus/pull/200))
 
@@ -20,7 +20,7 @@ Hysteria2, TUIC, shadowquic и HTTP/3 у trusttunnel с `port: 20000-40000` де
 
 `fragment-opts` у VLESS (с TLS или REALITY), Trojan и AnyTLS, с ключами и смыслом ClashFest и SlothClash. Первый ClientHello каждого TCP-соединения с сервером уходит TLS-записями по `length` байт: все одной записью в сокет или, с `delay`, каждая отдельной записью после паузы. Режет библиотека desync, как у исходящего desync.
 
-С `dialer-proxy` дробления нет. Панель mikan присылает `fragment-opts` по настройке «Дробить TLS-рукопожатие». Подробнее — [Дробление ClientHello](/Citrus/start/fragment/).
+С `dialer-proxy` дробления нет. Панель mikan присылает `fragment-opts` по настройке «Дробить TLS-рукопожатие». Подробнее — [Дробление ClientHello](/Citrus/start/fragment/).
 
 ## Сервер
 
@@ -30,14 +30,14 @@ Hysteria2, TUIC, shadowquic и HTTP/3 у trusttunnel с `port: 20000-40000` де
 
 ## utls на `v1.9.0-alpha.1` ([#199](https://github.com/getmikan/Citrus/pull/199))
 
-Форк getmikan/utls пересобран на metacubex/utls `v1.9.0-alpha.1`, её требует mihomo v1.19.34. Отпечатки не изменились: ClientHello всех `client-fingerprint` сверены со старым форком, `chrome` — по-прежнему Chrome 155.
+Форк getmikan/utls пересобран на metacubex/utls `v1.9.0-alpha.1`, её требует mihomo v1.19.34. Отпечатки не изменились: ClientHello всех `client-fingerprint` сверены со старым форком, `chrome` — по-прежнему Chrome 155.
 
 ## Что меняется для существующих конфигов
 
 - Входящий QUIC на диапазоне портов работает без пакетного чтения и GSO/ECN из quic-go.
-- `fragment-opts`, который раньше пропускался, теперь применяется. `packets` не `tlshello`, неверное значение, прокси без `tls` или с shadow-tls, restls, jls — ошибка конфига.
-- `public-dest`, который раньше пропускался, теперь применяется. С ним dest на `localhost`, loopback или частный адрес — ошибка конфига: REALITY набирает dest на каждое соединение, и такой входящий не принял бы никого. Для dest на самой ноде флаг не ставят.
-- `server-names` без сертификата — ошибка конфига.
+- `fragment-opts`, который раньше пропускался, теперь применяется. `packets` не `tlshello`, неверное значение, прокси без `tls` или с shadow-tls, restls, jls — ошибка конфига.
+- `public-dest`, который раньше пропускался, теперь применяется. С ним dest на `localhost`, loopback или частный адрес — ошибка конфига: REALITY набирает dest на каждое соединение, и такой входящий не принял бы никого. Для dest на самой ноде флаг не ставят.
+- `server-names` без сертификата — ошибка конфига.
 - Встраивающим Citrus как модуль нужно повторить новую строку `replace` для utls.
 
 ## Известное
@@ -46,4 +46,4 @@ Hysteria2 с `realm` на диапазоне портов по-прежнему 
 
 ## Дальше
 
-Планы — на странице [Дорожная карта](/Citrus/roadmap/).
+Планы — на странице [Дорожная карта](/Citrus/roadmap/).

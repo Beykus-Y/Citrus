@@ -33,9 +33,9 @@ rules:
 
 Цепочка строится на `dialer-proxy`: каждый узел после первого подключается через предыдущий. При загрузке конфига цепочка выставляет `dialer-proxy` прокси, из которых состоит узел:
 
-- прокси — самому прокси;
-- группа — её участникам и провайдерам из её `use` (их `dialer-proxy`);
-- другая цепочка — её первому узлу.
+- прокси — самому прокси;
+- группа — её участникам и провайдерам из её `use` (их `dialer-proxy`);
+- другая цепочка — её первому узлу.
 
 Первый узел используется как есть и может быть чем угодно: прокси, группой (несколько входов), группой над провайдером, `DIRECT`.
 
@@ -57,7 +57,7 @@ rules:
 
 Цепочку проверяют одним запросом через все узлы. Если он не прошёл, узлы проверяются по очереди с первого, и узел *k* проверяется через узлы с 1 по *k*−1. Поэтому первый не прошедший узел — тот, на котором цепочка рвётся (или связь с ним). Результат виден:
 
-- в `GET /proxies/cascade`: `hops` (`name`, `position`, `alive`: `true`, `false` или `null`, если неизвестно), `chainAlive`, а у оборванной цепочки — `failedHop`, `failedHopPosition`, `chainError`;
+- в `GET /proxies/cascade`: `hops` (`name`, `position`, `alive`: `true`, `false` или `null`, если неизвестно), `chainAlive`, а у оборванной цепочки — `failedHop`, `failedHopPosition`, `chainError`;
 - в `GET /group/cascade/delay`: ошибка с именем узла, например `chain cascade: hop 2 [exit-de] failed, the hops before it are alive`;
 - в [метриках](/Citrus/start/metrics/): `citrus_chain_alive{chain}` и `citrus_chain_hop_alive{chain,hop,position}`;
 - событием `chain.health` в [потоке событий](/Citrus/start/events/), когда состояние меняется.

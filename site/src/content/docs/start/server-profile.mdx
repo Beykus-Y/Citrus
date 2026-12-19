@@ -105,4 +105,4 @@ egress-guard:
 
 Оба профиля CI проверяет на настоящем бинарнике. В systemd смотрит UID, effective capabilities, запрет повышения привилегий, доступ к каталогу данных и отсутствие TUN. Docker запускается с файловой системой только для чтения, без capabilities, с записью в отдельный volume и с настоящим HTTP-прокси: запрос с паролем проходит, без пароля получает 407. Docker-проверку можно повторить у себя: `bash .github/scripts/test-server-profile.sh /path/to/linux-amd64-citrus`.
 
-Параметры sandbox описаны в [systemd.exec](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html), формат пользователя — в [sysusers.d](https://www.freedesktop.org/software/systemd/man/latest/sysusers.d.html).
+Параметры sandbox описаны в [systemd.exec](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html), формат пользователя — в [sysusers.d](https://www.freedesktop.org/software/systemd/man/latest/sysusers.d.html).

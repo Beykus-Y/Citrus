@@ -47,15 +47,15 @@ scrape_configs:
 
 | Метрика | Тип | Смысл |
 | --- | --- | --- |
-| `citrus_build_info{version,go_version}` | gauge | Всегда 1; версия — в метках. |
+| `citrus_build_info{version,go_version}` | gauge | Всегда 1; версия — в метках. |
 | `citrus_start_time_seconds`, `citrus_uptime_seconds` | gauge | Время запуска (unix) и секунды с запуска. |
 | `citrus_goroutines` | gauge | Горутины. |
 | `citrus_heap_bytes` | gauge | Объекты кучи, живые и ещё не подметённые. |
 | `citrus_resident_memory_bytes` | gauge | Резидентная память (RSS). |
-| `citrus_memory_limit_bytes` | gauge | Мягкий лимит памяти рантайма Go (`GOMEMLIMIT`), 0 — без лимита. |
+| `citrus_memory_limit_bytes` | gauge | Мягкий лимит памяти рантайма Go (`GOMEMLIMIT`), 0 — без лимита. |
 | `citrus_open_fds`, `citrus_max_fds` | gauge | Открытые файловые дескрипторы и их лимит (только Linux). |
 | `citrus_gc_cycles_total` | counter | Завершённые циклы GC. |
-| `citrus_gc_pause_seconds` | histogram | Паузы GC с остановкой мира, свёрнутые из `runtime/metrics` (сумма — оценка). |
+| `citrus_gc_pause_seconds` | histogram | Паузы GC с остановкой мира, свёрнутые из `runtime/metrics` (сумма — оценка). |
 | `citrus_live`, `citrus_ready` | gauge | 1, когда `/healthz` и `/readyz` ответили бы 200. |
 | `citrus_listeners_failed` | gauge | Входящие из секции `listeners`, которые не смогли запуститься. |
 
@@ -63,13 +63,13 @@ scrape_configs:
 
 | Метрика | Тип | Смысл |
 | --- | --- | --- |
-| `citrus_traffic_bytes_total{direction}` | counter | Байты через туннель с запуска, `direction` — `up` или `down` (итоги `/traffic`). |
+| `citrus_traffic_bytes_total{direction}` | counter | Байты через туннель с запуска, `direction` — `up` или `down` (итоги `/traffic`). |
 | `citrus_connections` | gauge | Открытые соединения и UDP-сессии. |
 | `citrus_connections_opened_total` | counter | Соединения и UDP-сессии, открытые с запуска. |
 | `citrus_inbound_connections{inbound}` | gauge | Открытые соединения входящего. |
 | `citrus_inbound_traffic_bytes_total{inbound,direction}` | counter | Байты входящего с момента включения метрик. |
 
-Байты — полезная нагрузка на исходящей стороне туннеля, как в `/traffic` и [трафике пользователей](/Citrus/start/user-stats/): накладные расходы входящего протокола не входят.
+Байты — полезная нагрузка на исходящей стороне туннеля, как в `/traffic` и [трафике пользователей](/Citrus/start/user-stats/): накладные расходы входящего протокола не входят.
 
 ### Пользователи (`per-user: true`)
 
@@ -78,7 +78,7 @@ scrape_configs:
 | `citrus_users` | gauge | Пользователи со счётчиком. |
 | `citrus_user_traffic_bytes_total{inbound,user,direction}` | counter | Байты пользователя, накопительно. |
 | `citrus_user_connections{inbound,user}` | gauge | Открытые соединения и UDP-сессии пользователя. |
-| `citrus_user_online_ips{inbound,user}` | gauge | Адреса пользователя онлайн — так, как их считает `max-ips` (адрес остаётся онлайн минуту после последнего соединения). |
+| `citrus_user_online_ips{inbound,user}` | gauge | Адреса пользователя онлайн — так, как их считает `max-ips` (адрес остаётся онлайн минуту после последнего соединения). |
 | `citrus_user_rejected_total{inbound,user,reason}` | counter | Соединения, отклонённые [лимитами пользователя](/Citrus/start/user-limits/), по причине `reason`: `expired`, `quota`, `max-conns`, `max-ips`. Выводятся только случившиеся причины. |
 
 `citrus_user_traffic_bytes_total` накопительный: панель, которая забирает счётчики через `GET /traffic/users?reset=true`, на него не влияет. Ряды пользователя пропадают, когда его счётчик удаляется (нет соединений и 10 минут простоя, или пользователь убран из конфига), и начинаются с нуля, когда он возвращается. `rate()` и `increase()` в Prometheus считают это сбросом счётчика.

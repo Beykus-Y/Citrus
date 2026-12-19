@@ -20,7 +20,7 @@ description: Что уже сделано в Citrus, над чем мы рабо
 
 ### Совместимость
 
-- **С Xray.** Пост-квантовый REALITY на клиенте и сервере (X25519MLKEM768, ML-DSA-65), XHTTP с поведением Xray, ключи и ссылки ECH в форматах Xray. Fallbacks как в Xray: VLESS и Trojan отдают чужие потоки на fallback по SNI, ALPN и пути ([#159](https://github.com/getmikan/Citrus/pull/159)), а ws, grpc и xhttp умеют `fallback-page` ([#153](https://github.com/getmikan/Citrus/pull/153)). См. [Fallbacks](/Citrus/start/fallbacks/). XHTTP по HTTP/3 на входящем VLESS ([#160](https://github.com/getmikan/Citrus/pull/160)).
+- **С Xray.** Постквантовый REALITY на клиенте и сервере (X25519MLKEM768, ML-DSA-65), XHTTP с поведением Xray, ключи и ссылки ECH в форматах Xray. Fallbacks как в Xray: VLESS и Trojan отдают чужие потоки на fallback по SNI, ALPN и пути ([#159](https://github.com/getmikan/Citrus/pull/159)), а ws, grpc и xhttp умеют `fallback-page` ([#153](https://github.com/getmikan/Citrus/pull/153)). См. [Fallbacks](/Citrus/start/fallbacks/). XHTTP по HTTP/3 на входящем VLESS ([#160](https://github.com/getmikan/Citrus/pull/160)).
 - **Автотесты с чужими клиентами.** Клиенты mihomo v1.19.31 и v1.19.32, sing-box ([#158](https://github.com/getmikan/Citrus/pull/158)) и Xray v26.11.9 против Citrus в CI, весь набор тестов входящих под race detector ([#150](https://github.com/getmikan/Citrus/pull/150)). См. [Совместимость](/Citrus/compatibility/).
 - **В ногу с mihomo.** Изменения mihomo вливаются регулярно, последняя синхронизация довела ядро до mihomo v1.19.35 ([#216](https://github.com/getmikan/Citrus/pull/216)). Еженедельная проверка сама открывает PR и сообщает о конфликтах ([#212](https://github.com/getmikan/Citrus/pull/212)).
 - **Каскады.** Группы `type: chain` с проверкой каждого хопа.
@@ -42,7 +42,7 @@ description: Что уже сделано в Citrus, над чем мы рабо
 
 ### Скорость и память
 
-- **Производительность.** Каждая цифра — замер до и после своего PR:
+- **Производительность.** Каждая цифра — замер до и после своего PR:
   - загрузка: пакетная запись, до +50% на REALITY, Trojan и SS2022 ([#119](https://github.com/getmikan/Citrus/pull/119));
   - скачивание в 32 потока: REALITY 2802 → 4235 МБ/с, Trojan 2737 → 3936, SS2022 3895 → 4392 ([#124](https://github.com/getmikan/Citrus/pull/124));
   - пинг рядом с восемью закачками: 55–63 → 20 мс ([#131](https://github.com/getmikan/Citrus/pull/131));
@@ -71,14 +71,14 @@ description: Что уже сделано в Citrus, над чем мы рабо
 ## В работе
 
 - **Панель mikan на Citrus: что осталось.**
-  - передавать клиентам ключ проверки ML-DSA для пост-квантового REALITY (`pqv=` в ссылках подписки); `require-x25519mlkem768` панель уже умеет;
+  - передавать клиентам ключ проверки ML-DSA для постквантового REALITY (`pqv=` в ссылках подписки); `require-x25519mlkem768` панель уже умеет;
   - перевести e2e- и slice-тесты панели на образ Citrus вместо mihomo v1.19.31.
 - **Живая проверка.** Тестовая нода на Citrus и чек-лист для телефона: подключение каждым протоколом из подписки, переключение сетей и авиарежим, скорость, статистика и лимиты в панели.
 - **Документация на английском наравне с русским.** Страницы сайта уже есть на обоих языках. Дальше на очереди комментарии в `docs/config.yaml`: многие из них пока на китайском, как в mihomo.
 
 ## Дальше
 
-- **Производительность Shadowsocks 2022.** Сейчас каждое соединение сразу выделяет два буфера по 64 КБ, а всего sing-shadowsocks заранее выделяет около 150 КиБ на соединение. План — форк sing-shadowsocks, где буферы берутся, только когда идут данные.
+- **Производительность Shadowsocks 2022.** Сейчас каждое соединение сразу выделяет два буфера по 64 КБ, а всего sing-shadowsocks заранее выделяет около 150 КиБ на соединение. План — форк sing-shadowsocks, где буферы берутся, только когда идут данные.
 - **Дальнейшее укрепление.** Ревью и аудиты продолжаются по мере роста кода.
 
 ## Для панели и приложений mikan

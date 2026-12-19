@@ -4,7 +4,7 @@ description: Мы сравнили Citrus с Xray, sing-box и mihomo на од�
 date: 2026-10-18
 ---
 
-Вышел второй бета-релиз [`v1.0.0-beta.2`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.2). Мы впервые сравнили Citrus с другими серверами на одном хосте, а потом ускорили скачивание и снизили пинг под нагрузкой. Полный список изменений — в [журнале изменений](/Citrus/changelog/).
+Вышел второй бета-релиз [`v1.0.0-beta.2`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.2). Мы впервые сравнили Citrus с другими серверами на одном хосте, а потом ускорили скачивание и снизили пинг под нагрузкой. Полный список изменений — в [журнале изменений](/Citrus/changelog/).
 
 ## Сравнение четырёх серверов ([#126](https://github.com/getmikan/Citrus/pull/126))
 
@@ -15,7 +15,7 @@ Citrus, Xray v26.10.17, sing-box v1.14.3 и mihomo v1.19.32 замерены к�
 - sing-box впереди на AnyTLS, на новых соединениях TUIC и на скачивании SS2022.
 - Xray впереди на загрузке Trojan и SS2022 в 32 потока.
 
-Эти цифры сняты до изменений, описанных ниже. Методика, оговорки и все таблицы — в `test/bench/compare/results/2026-10-18-four-cores/RESULTS.md` в репозитории.
+Эти цифры сняты до изменений, описанных ниже. Методика, оговорки и все таблицы — в `test/bench/compare/results/2026-10-18-four-cores/RESULTS.md` в репозитории.
 
 ## Что вошло после сравнения
 
@@ -43,4 +43,4 @@ Citrus, Xray v26.10.17, sing-box v1.14.3 и mihomo v1.19.32 замерены к�
 
 ## Дальше
 
-К следующей бете — переработка AnyTLS ([#130](https://github.com/getmikan/Citrus/pull/130)). Остальное — на странице [Дорожная карта](/Citrus/roadmap/).
+К следующей бете — переработка AnyTLS ([#130](https://github.com/getmikan/Citrus/pull/130)). Остальное — на странице [Дорожная карта](/Citrus/roadmap/).

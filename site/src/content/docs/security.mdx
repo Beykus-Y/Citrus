@@ -90,7 +90,7 @@ description: Как сообщить об уязвимости в Citrus и чт
   Переменные окружения `DISABLE_SYSTEM_CA` и `DISABLE_EMBED_CA` по-прежнему сужают `both`.
 - **Чёрный список.** Некоторые государственные CA существуют для перехвата TLS: если такой CA установлен на устройство, его владелец может читать проксируемый трафик. Ядро никогда не доверяет им, откуда бы они ни пришли, из системы или из набора. В списке Russian Trusted Root CA и Russian Trusted Sub CA (ключи 2022 и 2024 годов) и казахстанские Qaznet Trust Network и Information Security Certification Authority (2019–2021). Записи сверяются по SHA-256 открытого ключа, так что перевыпущенный сертификат с тем же ключом тоже отклоняется. Цепочка через такой CA завершается ошибкой `certificate chain goes through the distrusted CA`. Список и источники лежат в `component/ca/denylist.go`.
 - **Отключение.** `tls.ca-denylist: false` снова разрешает эти CA. Чтобы доверять только одному из них, добавьте его в `tls.custom-certifactes`: цепочки, которые заканчиваются на пользовательском сертификате, чёрный список не проверяет.
-- **Пиннинг.** `fingerprint` и `skip-cert-verify` — явный выбор для отдельного прокси, и на них чёрный список не действует.
+- **Пиннинг.** `fingerprint` и `skip-cert-verify` — явный выбор для отдельного прокси, и на них чёрный список не действует.
 - **Исключение.** Управляющий клиент Tailscale сам добавляет эти корни к системному пулу, поэтому `bundle` его не сужает и чёрный список там не действует.
 
 ```yaml
@@ -101,7 +101,7 @@ tls:
 
 ## WebSocket контроллера
 
-Браузерная панель сначала отправляет `POST /auth/ws-ticket` с `Authorization: Bearer <secret>`, `Content-Type: application/json` и телом `{"path":"/events?types=auth"}`. Успешный ответ — HTTP 201 и `{"ticket":"...","expires_in":30}` с `Cache-Control: no-store`. Затем панель подключается к `/events?types=auth&ticket=...` по WebSocket. Для каждого переподключения нужен новый билет.
+Браузерная панель сначала отправляет `POST /auth/ws-ticket` с `Authorization: Bearer <secret>`, `Content-Type: application/json` и телом `{"path":"/events?types=auth"}`. Успешный ответ — HTTP 201 и `{"ticket":"...","expires_in":30}` с `Cache-Control: no-store`. Затем панель подключается к `/events?types=auth&ticket=...` по WebSocket. Для каждого переподключения нужен новый билет.
 
 Билет живёт 30 секунд и гасится при первой же попытке авторизации. Он разрешает только GET-upgrade на указанный поток с теми же query-параметрами. Если при выдаче был заголовок Origin, при подключении он должен совпасть. Поддерживаются `/events`, `/logs`, `/traffic`, `/traffic/users`, `/memory` и `/connections`. Билетом нельзя вызвать REST API или выпустить другой билет.
 

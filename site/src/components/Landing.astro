@@ -194,6 +194,8 @@ const posts = (await getPosts(lang)).slice(0, 3);
 		border: 1px solid var(--ct-hairline);
 		color: var(--ct-ink);
 		overflow-wrap: anywhere;
+		/* file names like "amd64-<версия>": the mono font would join "-<" into an arrow */
+		font-variant-ligatures: none;
 	}
 
 	/* ---------- hero ---------- */
