@@ -1,20 +1,23 @@
 ---
 title: Compatibility
-description: Which mihomo and Xray clients work with a Citrus server, what the automated tests check, and which protocols are gone.
+description: Which clients work with a Citrus server, how the automated tests check it, and what replaces the removed protocols.
 ---
 
-Two integration suites in `test/interop` check Citrus. Both run real binaries of other projects against Citrus built from the branch, and both run in CI on every PR that touches transports, TLS, listeners or outbounds.
+The users of a VPN service come with all kinds of apps, and the server has to understand them all. This page shows which clients work with Citrus, how we check it, and what to use instead of the protocols Citrus no longer has.
 
-- **mihomo clients → Citrus server.** Official mihomo releases as the client, the way the apps of Mikan users work (Mikan, ClashFest, Clash Verge and the like).
+Compatibility is checked by the integration tests in `test/interop`. They run real binaries of other projects against Citrus built from the branch:
+
+- **mihomo clients → Citrus server.** Official mihomo releases as the client. Clash apps run on this core: ClashFest, Clash Verge and the like. The Mikan app for Android is built on Citrus itself.
+- **sing-box ↔ Citrus.** sing-box v1.14.4, the core of SFA/SFI, Hiddify, NekoBox and sing-box for Desktop. A sing-box client connects to the Citrus inbounds, and a Citrus client to a sing-box server.
 - **Xray ↔ Citrus.** Xray v26.11.9 in both directions: a Citrus client against an Xray server and an Xray client against a Citrus server.
 
-The binaries are pinned by version and SHA-256, so a swapped release fails the job.
+The tests run in CI on every PR that touches transports, TLS, listeners or outbounds, after every merge into `dev`, and once a week. The binaries are pinned by version and SHA-256, so a swapped release fails the job.
 
 ## mihomo clients
 
-CI runs two mihomo releases: **v1.19.32** (the one the panel targets and the latest stable release) and **v1.19.31**. **v1.19.24** (April 2026) was run once locally and is not in CI.
+CI runs two mihomo releases, **v1.19.32** and **v1.19.31**. **v1.19.24** (April 2026) was run once locally and is not in CI.
 
-Each case sends a GET and a 256 KiB POST through the tunnel to a local echo server and checks the SHA-256 of the body. Where the protocol carries UDP, datagrams of 16, 512 and 1200 bytes make a round trip. The server log confirms the traffic went through the Citrus inbound. For VLESS, Trojan, multi-user Shadowsocks 2022 and Hysteria2 the test also reads `GET /traffic/users`: the traffic is recorded for the user who sent it and nobody else.
+Each case sends a GET and a 256 KiB POST through the tunnel to a local echo server and checks the SHA-256 of the body. Where the protocol carries UDP, datagrams of 16, 512 and 1200 bytes make a round trip. The server log confirms that the traffic really went through the Citrus inbound. For VLESS, Trojan, multi-user Shadowsocks 2022 and Hysteria2 the test also reads `GET /traffic/users`: the traffic must be recorded for the user who sent it and nobody else.
 
 | Citrus inbound ← mihomo outbound | TCP | UDP | Stats | v1.19.32 | v1.19.31 | v1.19.24 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -30,7 +33,10 @@ Each case sends a GET and a 256 KiB POST through the tunnel to a local echo serv
 | VLESS WebSocket + TLS | ✓ | ✓ | | pass | pass | pass |
 | VLESS gRPC + TLS | ✓ | ✓ | | pass | pass | pass |
 | VLESS Vision + TLS | ✓ | ✓ | | pass | pass | pass |
+| VLESS + TLS with a [fallback](/Citrus/en/start/fallbacks/) that offers h2 | ✓ | ✓ | | pass | pass | not run |
+| VLESS Vision + TLS with a fallback that offers h2 | ✓ | ✓ | | pass | pass | not run |
 | Trojan TLS | ✓ | ✓ | ✓ | pass | pass | pass |
+| Trojan TLS with a fallback that offers h2 | ✓ | ✓ | | pass | pass | not run |
 | Shadowsocks 2022 (`2022-blake3-aes-128-gcm`), single user | ✓ | ✓ | | pass | pass | pass |
 | Shadowsocks 2022, multi-user (EIH, `iPSK:uPSK`) | ✓ | ✓ | ✓ | pass | pass | pass |
 | Hysteria2 | ✓ | ✓ | ✓ | pass | pass | pass |
@@ -60,14 +66,38 @@ No incompatibility on the Citrus side was found.
 
 ### Outside the matrix
 
-- Protocols Citrus removed (see below): connections with them will fail.
+- Protocols Citrus removed (see [below](#removed-protocols)): connections with them will fail.
 - Protocols Citrus has no inbound for: SSH, WireGuard, MASQUE, OpenVPN, Tailscale, EasyTier, ZeroTier, gost relay. In Citrus these are outbounds only, or servers of other projects.
-- `desync`: not a protocol but a DIRECT outbound adapted to networks with DPI filtering, so there is nothing to interoperate with, see [Desync outbound](/Citrus/en/start/desync/).
+- `desync`: this is not a protocol but a DIRECT outbound adapted to networks with DPI filtering, so there is nothing to interoperate with. See [Desync outbound](/Citrus/en/start/desync/).
 - ShadowQUIC: Citrus has the inbound, but it is not in the matrix yet.
+
+## sing-box clients
+
+The checks are the same as for mihomo: a 256 KiB body checked by SHA-256, UDP datagrams, and the log proving that the traffic went through the tunnel. Where the Stats column has a mark, the test also checks that the traffic was recorded for the right user.
+
+| Citrus inbound ← sing-box v1.14.4 client | TCP | UDP | Stats |
+| --- | --- | --- | --- |
+| VLESS + REALITY + Vision | ✓ | ✓ | ✓ |
+| VLESS + REALITY with a wrong public key | refused, as it should be | | |
+| VLESS + TLS | ✓ | ✓ | ✓ |
+| VLESS Vision + TLS | ✓ | ✓ | |
+| VLESS + TLS and VLESS Vision + TLS with a fallback that offers h2 | ✓ | ✓ | |
+| Trojan TLS | ✓ | ✓ | ✓ |
+| Trojan TLS with a fallback that offers h2 | ✓ | ✓ | |
+| Shadowsocks 2022, single user | ✓ | ✓ | |
+| Shadowsocks 2022, multi-user (EIH) | ✓ | ✓ | ✓ |
+| Hysteria2 | ✓ | ✓ | ✓ |
+| Hysteria2 with a wrong password | refused, as it should be | | |
+| TUIC v5 | ✓ | ✓ | |
+| AnyTLS | ✓ | ✓ | ✓ |
+
+The other way round, a Citrus client connects to a sing-box server over VLESS + REALITY + Vision and over Hysteria2, TCP and UDP.
+
+A separate test holds almost 2048 TCP connections open through TUIC at once. That is the TUIC server's stream limit per QUIC connection. The sing-box client does not wait for the server to allow new streams, so past that limit its new connections fail. This case is described in the [roadmap](/Citrus/en/roadmap/#needs-a-decision) and does not run in CI.
 
 ## The core's User-Agent
 
-Citrus sends its own HTTP requests — subscriptions, `proxy-providers`, `rule-providers`, geodata — with the User-Agent from `global-ua`. By default it is two tokens separated by a space:
+Citrus sends its own HTTP requests, that is subscriptions, `proxy-providers`, `rule-providers` and geodata, with the User-Agent from `global-ua`. By default it is two tokens separated by a space:
 
 ```text
 clash.meta/<version> citrus/<version>
@@ -83,17 +113,19 @@ The first group is the core version. When `global-ua` is set in the config, it i
 
 ## Xray
 
-The suite runs against Xray v26.11.9. Keys come from Xray itself (`xray x25519`, `mldsa65`, `uuid`, `tls ech`), and the REALITY target is a local TLS 1.3 server with a chain over 4 KB, so the ML-DSA-65 signature fits in the certificate.
+The suite runs against Xray v26.11.9. Keys come from Xray itself (`xray x25519`, `mldsa65`, `uuid`, `tls ech`). The REALITY target in the tests is a local TLS 1.3 server with a chain over 4 KB, so that the ML-DSA-65 signature fits in the certificate.
 
 | Case | Variants |
 | --- | --- |
 | Citrus client → Xray server: VLESS + Vision + REALITY with `mldsa65Seed` | chrome, firefox, safari, ios fingerprints; a wrong `mldsa65-verify` must fail |
 | Xray client → Citrus server: `mldsa65-seed` and `require-x25519mlkem768` | chrome, firefox; a wrong `mldsa65Verify` must fail |
 | Citrus client → Xray server: XHTTP (REALITY, h2) | packet-up, stream-one, stream-up, a path with `?query`, `x-padding-bytes: "0-0"` |
-| Xray client → Citrus server: XHTTP | packet-up, GET uplink, data in headers |
+| Xray client → Citrus server: XHTTP | packet-up with GET uplink and data in headers |
 | XHTTP over HTTP/3 (TLS, `alpn: [h3]`) in both directions | packet-up, stream-one, stream-up; Xray client also with GET uplink and data in headers |
 | ECH in both directions (Xray `echServerKeys`, Citrus `ech-key`) | the right and a wrong config; the wrong one must fail, which proves ECH was really used |
 | VLESS + gRPC over REALITY in both directions | |
+| Xray client → Citrus server: TLS with a fallback that offers h2 | VLESS, VLESS Vision, Trojan |
+| XDrive with VLESS Encryption (native) in both directions | 0-RTT and 1-RTT, local and template storage, 16 parallel TCP streams and XUDP; CI runs it three times in a row |
 
 Checked separately, not in CI: 64 MiB uploads and downloads over XHTTP stream-one, stream-up and packet-up with Xray in both roles.
 

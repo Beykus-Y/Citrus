@@ -1,91 +1,90 @@
 ---
 title: Migrating from mihomo
-description: What to change in a mihomo configuration when moving to Citrus, and which behaviour has changed.
+description: What to check in a mihomo config before moving to Citrus, and where the core got stricter.
 ---
 
-Citrus uses the same configuration format as mihomo, and most configs run unchanged. Below is what may still need edits, and the behaviour that has become stricter. Check a config before restarting:
+If mihomo already runs for you, moving over usually means swapping the binary: the config format is the same, and most configs run unchanged. This page collects what may still need edits, and the places where Citrus got stricter. Check a config before restarting:
 
 ```bash
 citrus -t -f config.yaml
 ```
 
-For projects that embed the core as a library: the Go module path is still `github.com/metacubex/mihomo`, so pull Citrus in with a `replace`. Citrus itself replaces `github.com/metacubex/utls`, `github.com/metacubex/tls` and `github.com/metacubex/http` with its forks; copy those lines into the embedding project's `go.mod` too. The module needs Go 1.26 or newer.
+If you embed the core as a library, the Go module path is unchanged, `github.com/metacubex/mihomo`, so pull Citrus in with a `replace`. Citrus itself replaces several modules with its forks, among them `utls`, `tls`, `http`, `smux` and `restls-client-go`. Copy every `replace` line from its `go.mod` into your project's `go.mod`. The module needs Go 1.26 or newer.
 
 ## Removed protocols
 
-VMess (with mKCP, mekya and TLSMirror), ShadowsocksR, Hysteria v1, TUIC v4, Shadowsocks stream ciphers and v2ray-plugin are gone. Replacements are in the [compatibility table](/Citrus/en/compatibility/#removed-protocols).
+VMess (with mKCP, mekya and TLSMirror), ShadowsocksR, Hysteria v1, TUIC v4, Shadowsocks stream ciphers and v2ray-plugin are gone. What to use instead is in the [compatibility table](/Citrus/en/compatibility/#removed-protocols).
 
 - **Main config:** such a proxy or listener is an error with a clear message, for example "VMess was removed from Citrus, use VLESS" or "TUIC v4 is no longer supported, use uuid/password (v5)". The config does not load.
 - **Proxy providers:** a node with a removed protocol is skipped with a warning, and the rest of the subscription loads.
 - **Links:** the converter skips `vmess://`, `ssr://`, `hysteria://` and TUIC v4 links.
-- **Options:** `network: mkcp`, `kcp`, `mekya` and `tlsmirror-opts` are now errors; VLESS and Trojan used to fall back to TCP silently. The `IN-TYPE,VMESS` rule no longer parses, and there is no top-level `vmess-config`.
-- **The `relay` group** was already removed in mihomo; its error now points at a `type: chain` group, see [Chains](/Citrus/en/start/chains/).
+- **Options:** `network: mkcp`, `kcp`, `mekya` and `tlsmirror-opts` are now errors. VLESS and Trojan used to fall back to TCP silently here. The `IN-TYPE,VMESS` rule no longer parses, and there is no top-level `vmess-config`.
+- **The `relay` group** was already removed in mihomo. Its error now points at a `type: chain` group, see [Chains](/Citrus/en/start/chains/).
 
 ## Controller
 
-Details are on the [Controller security](/Citrus/en/start/controller/) page.
+The controller in Citrus is locked down harder than in mihomo. How it works is on the [Controller security](/Citrus/en/start/controller/) page; here is only what can break when you move over.
 
-- **A network address needs a `secret`.** `external-controller` and `external-controller-tls` on a non-loopback address (`0.0.0.0:9090`, `:9090`, a LAN address) without a `secret` do not start: there is an error in the log, and the rest of the core runs. Without a secret you can use loopback, `external-controller-unix` and `external-controller-pipe`, and TLS with verified client certificates. To turn the check off: `external-controller-allow-insecure: true` (or `-ext-ctl-allow-insecure`, `CLASH_OVERRIDE_EXTERNAL_CONTROLLER_ALLOW_INSECURE=true`). This affects Docker setups that publish the controller port.
-- **Browser guard without a secret.** A tcp/tls controller without a secret answers only a `Host` that is an IP or `localhost`, and refuses requests with a foreign `Origin`. A dashboard on an external site needs a `secret` or its origin in `external-controller-cors.allow-origins` (`"*"` does not count). Scripts and panels that send no `Origin` are not affected.
-- **`PUT /configs` applies the controller settings.** A new `secret`, addresses, TLS, CORS and `external-ui` take effect at once: the old token gets 401 and open websockets are closed. A config whose controller would be refused gets 400, and nothing is applied.
-- **The unix socket and the named pipe** are owner-only (socket 0600; pipe: the core's account, SYSTEM and Administrators). If a GUI runs as another user, set `CITRUS_UNIX_SOCKET_MODE=0660` with a shared group, or your own `LISTEN_NAMEDPIPE_SDDL`. When a `secret` is set, it is required on the socket and the pipe as well.
-- **Controller connection limits:** 10 seconds for the headers (and TLS), 2 minutes of keep-alive idle, 256 KiB of headers.
+- **Every TCP controller needs a secret, even on loopback.** `external-controller` and `external-controller-tls` without a `secret` do not start: there is an error in the log, and the rest of the core runs. Without a secret you can use only `external-controller-unix`, `external-controller-pipe` and TLS with verified client certificates. This affects dashboards that connected to `127.0.0.1:9090` without a secret.
+- **Plain HTTP works only on loopback.** On any other address the secret would cross the network in clear text, so remote access needs `external-controller-tls`. This affects Docker setups that publish the controller port.
+- **The old behaviour** comes back only when you ask for it: `external-controller-allow-insecure: true`, the `-ext-ctl-allow-insecure` flag or `CLASH_OVERRIDE_EXTERNAL_CONTROLLER_ALLOW_INSECURE=true`.
+- **Controller WebSockets** no longer take the main `secret` in `?token=`. A dashboard gets a one-time ticket from `POST /auth/ws-ticket` with a bearer header and sends `?ticket=` when it connects. For an older dashboard you can set `external-controller-allow-legacy-websocket-token: true` for a while, but then the main secret can leak through URLs again. [API details](/Citrus/en/security/#controller-websockets).
+- **`PUT /configs` applies the controller settings.** A new `secret`, addresses, TLS, CORS and `external-ui` take effect at once. The old secret gets 401, and open websockets are closed. A config whose controller would be refused gets 400, and nothing is applied.
+- **The unix socket and the named pipe** are owner-only: the socket has mode 0600, and the pipe is open to the core's account, SYSTEM and Administrators. If a GUI runs as another user, set `CITRUS_UNIX_SOCKET_MODE=0660` with a shared group, or your own `LISTEN_NAMEDPIPE_SDDL`. When a `secret` is set, it is required on the socket and the pipe as well.
+- **Connection limits:** 10 seconds for the headers (and TLS), 2 minutes of keep-alive idle, 256 KiB of headers.
 - **`GET /configs` hides secrets** of TUIC and Shadowsocks (`******`). Read them from the config file.
 - **`/debug`** (pprof) needs the secret like the rest of the API.
 
 ## Config reload
 
-- **The access policy applies without `force=true` too.** `PUT /configs` and `systemctl reload citrus` apply `allow-lan`, `bind-address`, `skip-auth-prefixes`, `lan-allowed-ips`, `lan-disallowed-ips`, and the built-in `ss-config` and `tuic-server` on every reload. `force` now only decides whether the built-in ports (`port`, `socks-port`, `mixed-port` and the rest) are reopened on the values from the file.
-- **Credential changes revoke sessions.** When a reload removes a user from `authentication` or changes its password, that user's open HTTP, SOCKS and mixed sessions are closed. Turning `authentication` on closes the sessions let in without it.
+- **The access policy applies without `force=true` too.** `PUT /configs` and `systemctl reload citrus` apply `allow-lan`, `bind-address`, `skip-auth-prefixes`, `lan-allowed-ips`, `lan-disallowed-ips`, and the built-in `ss-config` and `tuic-server` on every reload. `force` now decides only one thing: whether the built-in ports (`port`, `socks-port`, `mixed-port` and the rest) are reopened on the values from the file.
+- **Credential changes revoke sessions.** When a reload removes a user from `authentication` or changes their password, that user's open HTTP, SOCKS and mixed sessions are closed. Turning `authentication` on closes the sessions let in without it.
 - **Empty user names are refused:** `authentication: [":pass"]` and `users` with an empty `username` on socks, http and mixed are config errors.
 
 ## Files and paths
 
-- **`external-ui` cannot point at the config root.** The home directory, the config file's directory, a `SAFE_PATHS` root or a parent of any of them is refused, even with `SKIP_SAFE_PATH_CHECK`: a UI update empties that folder. Use a subfolder such as `./ui`.
-- **Symlinks.** A path that leaves the home directory and `SAFE_PATHS` through a symlink or junction is refused. For example `ui -> /usr/share/metacubexd`: add the link target to `SAFE_PATHS`, or set `SKIP_SAFE_PATH_CHECK=true`. A provider file that was a symlink is replaced with a regular file on the next update.
+- **`external-ui` cannot point at the config root.** The home directory, the config file's directory, a `SAFE_PATHS` root and their parents are refused even with `SKIP_SAFE_PATH_CHECK`, because a UI update empties that folder. Use a subfolder such as `./ui`.
+- **Symlinks.** A path that leaves the home directory and `SAFE_PATHS` through a symlink or junction is refused. An example of such a link: `ui -> /usr/share/metacubexd`. Add its target to `SAFE_PATHS`, or set `SKIP_SAFE_PATH_CHECK=true`. A provider file that was a symlink is replaced with a regular file on the next update.
 - **Modes of new files:** config directory 0700, `config.yaml` 0600, provider files 0600, `cache.db` 0600. Existing files keep their modes.
 
 ## Providers and downloads
 
 - **Redirects into private networks are refused.** A public provider, rule-set, geodata or dashboard URL cannot redirect to loopback, private, link-local, CGNAT and similar addresses. A URL that is private to begin with is not restricted.
-- **`size-limit: 0` means 64 MiB**, not unlimited; `-1` removes the limit. Going over is an update error and the previous copy stays (the file used to be truncated).
-- **Size bounds:** a provider takes at most 50,000 `proxies` entries and builds at most 10,000 proxies; `override-expr` produces at most 65,536 results; logic rules nest at most 32 levels deep. Ordinary subscriptions are well within these.
+- **`size-limit: 0` means 64 MiB**, not unlimited, and `-1` removes the limit. Going over is an update error, and the previous copy stays. The file used to be truncated silently.
+- **Size bounds:** a provider takes at most 50,000 `proxies` entries and builds at most 10,000 proxies, `override-expr` produces at most 65,536 results, and logic rules nest at most 32 levels deep. Ordinary subscriptions fit with room to spare.
 
 ## Inbounds
 
 - **TLS 1.2 minimum** on every TLS inbound and on the controller's TLS.
-- **The HTTP proxy authenticates every request.** On a keep-alive connection a request without credentials gets 407, one with wrong credentials gets 403 and the connection is closed. With authentication off, `Proxy-Authorization` no longer names the user for `IN-USER`. Request headers are capped at 64 KiB (431).
+- **The HTTP proxy authenticates every request.** On a keep-alive connection a request without credentials gets 407, and one with wrong credentials gets 403 and the connection is closed. With authentication off, `Proxy-Authorization` no longer names the user for `IN-USER`. Request headers are capped at 64 KiB (answer 431).
 - **SOCKS5 UDP is bound to the user and a port.** With authentication on, datagrams are accepted only from a client that holds an open UDP ASSOCIATE, and only from that association's one UDP port. If the client's port changes (NAT rebinding), it has to associate again. SOCKS5 UDP sessions now count against the user's limits and stats.
-- **The Snell client ID no longer names the user.** It is chosen by any client that knows the shared PSK, so it is ignored: `IN-USER` rules, per-user limits and per-user stats see a Snell user only when ShadowTLS v3 or JLS verified one. A plain Snell inbound has no user.
-- **A 15-second handshake deadline** before authentication: VLESS, Trojan, AnyTLS, Shadowsocks, Snell, HTTP, SOCKS, mixed and the HTTP transports. A client that has not sent its header by then is dropped; there is no deadline after authentication.
-- **Hysteria2 Realm behind a reverse proxy** believes `trusted-proxy-header` only from addresses in `trusted-proxies`. An empty list means never: list the proxy, for example `trusted-proxies: [loopback]`. VLESS and Trojan have worked this way since `trusted-proxy-header` arrived.
+- **The Snell client ID no longer names the user.** Any client that knows the shared PSK can pick it, so it is ignored. `IN-USER` rules, limits and stats see a Snell user only when ShadowTLS v3 or JLS verified one. A plain Snell inbound has no user.
+- **The handshake has 15 seconds** before authentication on VLESS, Trojan, AnyTLS, Shadowsocks, Snell, HTTP, SOCKS, mixed and the HTTP transports. A client that has not sent its header by then is dropped. There is no deadline after authentication.
+- **Hysteria2 Realm behind a reverse proxy** believes `trusted-proxy-header` only from addresses in `trusted-proxies`. An empty list means never, so list the proxy, for example `trusted-proxies: [loopback]`. VLESS and Trojan have worked this way since `trusted-proxy-header` arrived.
 - **The Hysteria2 HTTPS masquerade** verifies the upstream certificate. For a self-signed local site set `masquerade-skip-cert-verify: true`, otherwise the answer is 502.
-- **REALITY: `max-time-difference` is in milliseconds**, like Xray's `maxTimeDiff` (it used to be microseconds).
+- **REALITY: `max-time-difference` is in milliseconds**, like Xray's `maxTimeDiff`. It used to be microseconds.
 - **The same address on different inbounds or as different users** gets separate UDP sessions, each with its own rules and limits.
-- **The users of the server inbounds cannot reach the server's network through `DIRECT`.** This covers VLESS, Trojan, Shadowsocks, Snell, TUIC, Hysteria2, AnyTLS, Mieru, Sudoku, TrustTunnel and ShadowQUIC. They cannot reach loopback, private, link-local, CGNAT and ULA addresses, the cloud metadata services or this host's addresses, whatever the rules say. If they must reach something there, list it in `egress-guard.allow-ips`, or set `egress-guard: false` on the listener. Client inbounds are not affected. See the [egress guard](/Citrus/en/start/server-profile/#egress-guard).
-- **The UDP ports of DNS and of the inbounds are not shared with programs of other users.** A program that bound the same port with `SO_REUSEADDR` (say, a second DNS server on `192.168.1.1:53` beside the core's DNS on `0.0.0.0:53`) now gets "address already in use". On Linux only sockets of the same user with `SO_REUSEPORT` share the port, on other systems none do. Give such programs their own port or address.
-
-- **TUIC and TrustTunnel (HTTP/3):** server `zero-rtt` is disabled by default. `zero-rtt: true` explicitly enables replayable QUIC early data. ShadowQUIC already uses the same opt-in default.
-- **KCPTun:** omitting `key` preserves the known shared legacy key for compatibility and now emits a warning. Set a unique random key; `max-sessions` and `max-streams` bound server sessions and streams per session (256/256 by default).
-- **Sudoku fallback:** at most 256 relays per listener and 64 per source (an IPv4 address or IPv6 /64), with a 60-second idle limit shared by both directions; activity extends the connection. The Sudoku handshake format and existing keys remain compatible.
-
-- **Controller WebSockets:** the main `secret` in `?token=` is rejected by default. A dashboard must obtain a one-time ticket from `POST /auth/ws-ticket` with a bearer header, then send `?ticket=` on connection. For an older dashboard, temporarily set `external-controller-allow-legacy-websocket-token: true`; this restores the main-secret-in-URL exposure. [API details](/Citrus/en/security/#controller-websockets).
+- **The users of the server inbounds cannot reach the server's network through `DIRECT`.** This covers VLESS, Trojan, Shadowsocks, Snell, TUIC, Hysteria2, AnyTLS, Mieru, Sudoku, TrustTunnel and ShadowQUIC. They cannot reach loopback, private, link-local, CGNAT and ULA addresses, the cloud metadata services or this host's addresses, whatever the rules say. If they must reach something there, list it in `egress-guard.allow-ips`, or set `egress-guard: false` on the listener. Client inbounds are not affected. More in [Egress guard](/Citrus/en/start/server-profile/#egress-guard).
+- **The UDP ports of DNS and of the inbounds are not shared with programs of other users.** A program that bound the same port with `SO_REUSEADDR` now gets "address already in use". A second DNS server on `192.168.1.1:53` beside the core's DNS on `0.0.0.0:53` is one example. On Linux only sockets of the same user with `SO_REUSEPORT` share the port, and on other systems none do. Give such programs their own port or address.
+- **TUIC and TrustTunnel (HTTP/3):** server `zero-rtt` is off by default. `zero-rtt: true` turns on QUIC early data, which can be replayed. ShadowQUIC also keeps this option off by default.
+- **KCPTun:** without `key` the known shared legacy key is still used for old configs, but now with a warning in the log. Set a unique random key. `max-sessions` and `max-streams` bound the server's sessions and the streams of one session, 256 and 256 by default.
+- **Sudoku fallback:** at most 256 relays per listener and 64 per source (an IPv4 address or an IPv6 /64). Idle time in either direction is capped at 60 seconds, and activity extends the connection. The Sudoku handshake format and existing keys have not changed.
 
 ## Outbounds
 
 - **REALITY sends X25519MLKEM768 by default.** For old servers set `reality-opts.support-x25519mlkem768: false`.
-- **`client-fingerprint: chrome` is Chrome 155**, as in Xray-core 26.11.9 (mihomo sends Chrome 133). The hello adds ML-DSA signature schemes and the `trust_anchors` extension. `chrome155` and `hellochrome_155` name it explicitly; `chrome133` and `hellochrome_133` keep the old hello.
-- **XHTTP:** without `reuse-settings`, connections are shared as in Xray (except over HTTP/1.1); `h-max-request-times: "1"` opts out. With data in headers or cookies and no `uplink-data-key`, the client sends `X-Data-N` and `x_data_N`, as Xray does; if you mix versions, set `uplink-data-key` explicitly on both sides.
+- **`client-fingerprint: chrome` means Chrome 155**, as in Xray-core 26.11.9, while mihomo sends Chrome 133. The hello adds ML-DSA signature schemes and the `trust_anchors` extension. `chrome155` and `hellochrome_155` name it explicitly, and `chrome133` and `hellochrome_133` keep the old hello.
+- **XHTTP:** without `reuse-settings`, connections are shared as in Xray (except over HTTP/1.1), and `h-max-request-times: "1"` opts out. With data in headers or cookies and no `uplink-data-key`, the client sends `X-Data-N` and `x_data_N`, as Xray does. If you mix versions, set `uplink-data-key` explicitly on both sides.
 - **SSH without `host-key`** still connects, but logs a warning and the server's key in authorized_keys format, ready to pin. `skip-host-key-check: true` accepts any key explicitly and silences the warning.
 - **OpenVPN** without a server identity check logs a warning. The new `verify-x509-name`, `verify-x509-type` and `verify-server-name` turn the check on.
-- **`http(s)://` and `socks5://` links** no longer turn on `skip-cert-verify` by themselves; only when the link has `skip-cert-verify`, `allowInsecure` or `insecure` set to 1 or true.
-- **`tcp-concurrent`** dials at most 8 addresses per connection and 4 at once, and cancels the losing attempts.
-- **DIRECT** connects to the address the IP rules checked instead of resolving the name again.
-- **`fragment-opts`** on VLESS, Trojan and AnyTLS cuts the ClientHello, where mihomo skips the key. `packets` other than `tlshello`, a bad value, a proxy without `tls` or with shadow-tls, restls or jls are config errors; see [Splitting the ClientHello](/Citrus/en/start/fragment/).
+- **`http(s)://` and `socks5://` links** no longer turn on `skip-cert-verify` by themselves. It is on only when the link has `skip-cert-verify`, `allowInsecure` or `insecure` set to 1 or true.
+- **`tcp-concurrent`** dials at most 8 addresses per connection and at most 4 at once, and cancels the losing attempts.
+- **DIRECT** connects to the address the IP rules checked, and does not resolve the name again.
+- **`fragment-opts`** on VLESS, Trojan and AnyTLS cuts the ClientHello, where mihomo skips the key. `packets` other than `tlshello`, a bad value, and a proxy without `tls` or with shadow-tls, restls or jls are config errors. See [Splitting the ClientHello](/Citrus/en/start/fragment/).
 
 ## Core updates
 
-`/upgrade` checks the package against `checksums.txt` from the same release. A release without that file, or without a line for the package, will not install; Citrus builds always publish it. `version.txt` is validated, file names inside the archive are ignored, and a zip must hold exactly one file.
+`/upgrade` checks the package against `checksums.txt` from the same release. A release without that file, or without a line for the package, will not install, and Citrus builds always publish it. `version.txt` is validated, file names inside the archive are ignored, and a zip must hold exactly one file.
 
 ## Platforms and builds
 
