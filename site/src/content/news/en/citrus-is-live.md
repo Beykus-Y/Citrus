@@ -1,10 +1,10 @@
 ---
 title: Citrus is live
-description: The Mikan network core is now a project of its own, a mihomo fork with its own releases. What is there and what is planned.
+description: The core of mikan moved to its own repository and ships its own releases. How the work is organised and what we plan.
 date: 2026-10-11
 ---
 
-Citrus is the network core of [Mikan](https://miroshka000.github.io/mikan/), a fork of [MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo). The core now lives in its own repository, [getmikan/Citrus](https://github.com/getmikan/Citrus), with the upstream history and authorship kept, and ships its own releases.
+Citrus is the network core of [mikan](https://miroshka000.github.io/mikan/), a fork of [MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo). The core now lives in its own repository, [getmikan/Citrus](https://github.com/getmikan/Citrus), with the upstream history and authorship kept, and ships its own releases.
 
 ## How development works
 

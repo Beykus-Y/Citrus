@@ -2,6 +2,7 @@
 import { Image } from 'astro:assets';
 import { Code } from '@astrojs/starlight/components';
 import citrus from '../assets/citrus.webp';
+import mandarin from '../assets/mandarin.webp';
 import { dateFormat, links, page, runCommand, strings, type Lang } from '../landing';
 import { getPosts } from '../news';
 
@@ -47,7 +48,9 @@ const posts = (await getPosts(lang)).slice(0, 3);
 			{
 				t.why.items.map((f) => (
 					<li>
-						<h3>{f.title}</h3>
+						<h3>
+							<a href={page(lang, f.path)}>{f.title}</a>
+						</h3>
 						<p>{f.text}</p>
 					</li>
 				))
@@ -55,56 +58,32 @@ const posts = (await getPosts(lang)).slice(0, 3);
 		</ul>
 	</section>
 
-	<section class="block" aria-labelledby="compare-title">
+	<section class="block" aria-labelledby="same-title">
 		<header class="block-head">
-			<h2 id="compare-title">{t.compare.title}</h2>
-			<p>{t.compare.lead}</p>
+			<h2 id="same-title">{t.same.title}</h2>
+			<p>{t.same.text}</p>
 		</header>
-		<div class="matrix-wrap">
-			<table class="matrix compare">
-				<thead>
-					<tr>{t.compare.headers.map((h) => <th scope="col">{h}</th>)}</tr>
-				</thead>
-				<tbody>
-					{
-						t.compare.rows.map(([what, citrus, mihomo]) => (
-							<tr>
-								<th scope="row">{what}</th>
-								<td>{citrus}</td>
-								<td>{mihomo}</td>
-							</tr>
-						))
-					}
-				</tbody>
-			</table>
-		</div>
 		<p class="news-links">
-			<a class="more" href={page(lang, 'compatibility/')}>{t.compare.more}</a>
+			<a class="more" href={page(lang, 'migration/')}>{t.same.more}</a>
 		</p>
 	</section>
 
-	<section class="block" aria-labelledby="features-title">
-		<header class="block-head">
-			<h2 id="features-title">{t.features.title}</h2>
-		</header>
-		<ul class="features">
-			{
-				t.features.items.map((f) => (
-					<li>
-						<h3>{f.title}</h3>
-						<p>{f.text}</p>
-					</li>
-				))
-			}
-		</ul>
+	<section class="block mikan" aria-labelledby="mikan-title">
+		<div class="mikan-copy">
+			<h2 id="mikan-title">{t.mikan.title}</h2>
+			<p>{t.mikan.text}</p>
+			<div class="actions">
+				<a class="btn btn-primary" href={links.mikan}>{t.mikan.site}</a>
+				<a class="btn btn-ghost" href={links.mikanRepo}>{t.mikan.code}</a>
+			</div>
+		</div>
+		<Image src={mandarin} alt={t.mikan.art} widths={[180, 360]} sizes="180px" class="mikan-art" />
 	</section>
 
 	<section class="block split" id="download" aria-labelledby="download-title">
 		<header class="block-head">
 			<h2 id="download-title">{t.download.title}</h2>
-			<p>
-				{t.download.lead} <code>{t.download.naming}</code>{t.download.naming2}
-			</p>
+			<p>{t.download.lead}</p>
 			<div class="actions">
 				<a class="btn btn-accent" href={links.releases}>{t.download.button}</a>
 				<a class="btn btn-ghost" href={page(lang, 'start/getting-started/')}>{t.download.docs}</a>
@@ -118,15 +97,12 @@ const posts = (await getPosts(lang)).slice(0, 3);
 					</thead>
 					<tbody>
 						{
-							t.download.channels.map(([name, from, what]) => (
+							t.download.files.map(([system, file]) => (
 								<tr>
-									<th scope="row">
-										<a href={name === 'release' ? links.latest : name === 'Prerelease-main' ? links.prereleaseMain : links.prereleaseDev}>
-											<code>{name}</code>
-										</a>
-									</th>
-									<td>{from}</td>
-									<td>{what}</td>
+									<th scope="row">{system}</th>
+									<td>
+										<code>{file}</code>
+									</td>
 								</tr>
 							))
 						}
@@ -134,17 +110,6 @@ const posts = (await getPosts(lang)).slice(0, 3);
 				</table>
 			</div>
 			<p class="note">{t.download.arch}</p>
-		</div>
-	</section>
-
-	<section class="block mikan" aria-labelledby="mikan-title">
-		<div class="mikan-copy">
-			<h2 id="mikan-title">{t.mikan.title}</h2>
-			<p>{t.mikan.text}</p>
-			<div class="actions">
-				<a class="btn btn-primary" href={links.mikan}>{t.mikan.site}</a>
-				<a class="btn btn-ghost" href={links.mikanRepo}>{t.mikan.code}</a>
-			</div>
 		</div>
 	</section>
 
@@ -229,6 +194,8 @@ const posts = (await getPosts(lang)).slice(0, 3);
 		border: 1px solid var(--ct-hairline);
 		color: var(--ct-ink);
 		overflow-wrap: anywhere;
+		/* file names like "amd64-<версия>": the mono font would join "-<" into an arrow */
+		font-variant-ligatures: none;
 	}
 
 	/* ---------- hero ---------- */
@@ -506,21 +473,12 @@ const posts = (await getPosts(lang)).slice(0, 3);
 		border-color: color-mix(in srgb, var(--ct-accent) 60%, transparent);
 	}
 
-	.compare tbody th {
-		white-space: normal;
-		min-width: 9rem;
-	}
-
-	.compare td {
-		min-width: 11rem;
-	}
-
-	.quick h3 a {
+	.features h3 a {
 		color: var(--ct-ink);
 		text-decoration: none;
 	}
 
-	.quick h3 a:hover {
+	.features h3 a:hover {
 		color: var(--ct-accent-text);
 		text-decoration: underline;
 		text-underline-offset: 0.2em;
@@ -534,11 +492,36 @@ const posts = (await getPosts(lang)).slice(0, 3);
 
 	/* ---------- Mikan ---------- */
 
+	/* The mandarin of the mikan site sits here as the lime sits on theirs: the two are one
+	   piece of work. */
 	.mikan {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 1.25rem 3rem;
+		align-items: center;
 		padding: clamp(1.5rem, 1rem + 2vw, 2.5rem);
 		border-radius: var(--ct-radius-lg);
 		background: var(--ct-accent-soft);
 		border: 1px solid color-mix(in srgb, var(--ct-accent) 25%, transparent);
+	}
+
+	.mikan-art {
+		order: -1;
+		display: block;
+		width: 120px;
+		height: auto;
+		filter: drop-shadow(0 14px 18px rgba(120, 50, 0, 0.22));
+	}
+
+	@media (min-width: 50rem) {
+		.mikan {
+			grid-template-columns: minmax(0, 1fr) 180px;
+		}
+		.mikan-art {
+			order: 0;
+			width: 180px;
+			justify-self: end;
+		}
 	}
 
 	.mikan-copy {

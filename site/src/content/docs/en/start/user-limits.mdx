@@ -1,20 +1,22 @@
 ---
 title: User limits
-description: Speed, connection and address limits, traffic quota and expiry for inbound users, enforced in the core without wrappers.
+description: Speed, connections, addresses, quota and term for each user, enforced by the core itself on the server.
 ---
 
-The core limits inbound users itself, so an embedding application does not have to wrap connections. A limit is set for the pair of an inbound and a user, the same pair as in [user traffic](/Citrus/en/start/user-stats/), and with `user: "*"` as the default of every user of the inbound that has no limit of its own.
+Speed, the number of connections and addresses, the traffic quota and the subscription term are enforced by the core itself, on the server. No client config gets around them, and an embedding application does not have to wrap connections in checks of its own.
+
+A limit is set for the pair of an inbound and a user, the same pair as in [user traffic](/Citrus/en/start/user-stats/). With `user: "*"` it is the default for every user of the inbound that has no limit of their own.
 
 | Limit | What it does |
 | --- | --- |
 | `speed-up`, `speed-down` | Upload and download rate, in bytes per second. One token bucket per user, shared by all its TCP connections and UDP sessions. |
-| `speed-group` | One speed for several users: everyone naming the same group, on any inbounds, takes from one pair of buckets, so one person with five devices gets the speed of one. The group's speed is the `speed-up` and `speed-down` of its members; give them the same values. The other limits stay each user's own. A new speed does not reset the buckets: what was used before still counts at the new speed. In the default limit (`user: "*"`) a group puts every user of the inbound without a limit of their own on one shared speed — it usually belongs in the limits of particular users. |
+| `speed-group` | One speed for several users. Everyone naming the same group, on any inbounds, takes from one pair of buckets, so one person with five devices gets the speed of one. The group's speed is the `speed-up` and `speed-down` of its members, so give them the same values; the other limits stay each user's own. A new speed does not reset the buckets: what was used before still counts at the new speed. In the default limit (`user: "*"`) a group would put every user of the inbound without a limit of their own on one shared speed, so it usually belongs in the limits of particular users. |
 | `max-conns` | How many connections and UDP sessions the user holds at once. An excess new connection is rejected. |
-| `max-ips` | How many distinct addresses of the user are online. A connection from a new address beyond the limit is rejected; the addresses already connected keep working. An address stays online for a minute after its last connection closed, as in the `ips` list. |
+| `max-ips` | How many distinct addresses of the user are online. A connection from a new address beyond the limit is rejected, and the addresses already connected keep working. An address stays online for a minute after its last connection closed, as in the `ips` list. |
 | `quota` | Traffic budget in bytes, upload plus download. When it is used up, the user's connections are closed and new ones are rejected until the quota is reset or raised. |
 | `expire-at` | Time (unix seconds or RFC 3339) after which the user's connections are closed and new ones are rejected. |
 
-Zero or a missing key is no limit.
+Zero or a missing key means no limit.
 
 ## Config
 
@@ -28,22 +30,22 @@ A user's own limit replaces the default of the inbound as a whole; it does not a
 
 ### Units
 
-- Sizes (`quota`) are in bytes. A plain number is bytes; `K`, `M`, `G`, `T` (optionally with `B`: `GB`) are powers of 1000; `Ki`, `Mi`, `Gi`, `Ti` (`GiB`) are powers of 1024. `100G` is 100 000 000 000 bytes.
+- Sizes (`quota`) are in bytes. A plain number is bytes, `K`, `M`, `G`, `T` (optionally with `B`: `GB`) are powers of 1000, and `Ki`, `Mi`, `Gi`, `Ti` (`GiB`) are powers of 1024. `100G` is 100 000 000 000 bytes.
 - Rates are **bytes per second**, written the same way, optionally followed by `/s` or `ps`: `10M`, `10MB/s` and `10MBps` are all 10 000 000 bytes/s. A lowercase `b` means **bits**: `80Mbps` (or `80Mb`) is 80 megabits/s, that is 10 000 000 bytes/s.
 
 ## How it works
 
-- `expire-at`, `quota`, `max-conns` and `max-ips` are checked in the tunnel after the rules matched and **before** the outbound is dialed: a rejected connection is closed without connecting anywhere. An `info` line with the reason is logged, e.g. `rejected by the user limits: max-conns 64 reached` (at most once a second per user; the skipped lines are counted).
+- `expire-at`, `quota`, `max-conns` and `max-ips` are checked in the tunnel after the rules matched and **before** the outbound is dialed, so a rejected connection is closed without connecting anywhere. An `info` line with the reason is logged, such as `rejected by the user limits: max-conns 64 reached`. That happens at most once a second per user, and the skipped lines are counted.
 - Every rejection is counted on the user's counter: `rejected` and `rejectReasons` (`expired`, `quota`, `max-conns`, `max-ips`) in [`GET /traffic/users`](/Citrus/en/start/user-stats/).
 - The quota counts the same bytes as `up` + `down`: the payload on the outbound side, without the inbound protocol overhead. The overshoot is bounded by what passed before the connections were closed.
-- The speed is limited in the read and write paths of the connection. For a user with a speed limit the copy goes through a buffer rather than `splice` (a splice moves up to a megabyte per step, so the rate would be jumpy); for users without a speed limit `splice` and the other fast paths are unchanged. A limit set while a splice already runs is honoured too, in steps of what the splice moved.
+- The speed is limited in the read and write paths of the connection. For a user with a speed limit the data is copied through a buffer rather than `splice`: a splice moves up to a megabyte per step, so the rate would be jumpy. For users without a speed limit `splice` and the other fast paths are unchanged. A limit set while a splice already runs is honoured too, in steps of what the splice moved.
 - A user without limits pays nothing beyond the traffic accounting: the check is one comparison of a pointer with `nil`.
-- Limits need connections to be attributed: with `user-stats: false`, users are still attributed as long as there is any limit.
+- Limits need to know whose connection it is. So with `user-stats: false`, users are still attributed as long as there is any limit.
 - SOCKS5 UDP (`socks`, `mixed` with `udp: true`): the datagrams of a UDP ASSOCIATE carry the user that authenticated it, so each UDP session counts against that user's limits. An association is held to one UDP source port of the client: the port named in the request when the client named its own address, otherwise the port of the first datagram. Other sockets on the same client IP (another client behind the same NAT) cannot use it. The association's TCP control connection itself is not counted in `max-conns`.
 
 ## Config reload
 
-A reload replaces all limits with those of the config: the limits set through the API are dropped. The state of a user that keeps a limit survives: the quota used, the speed buckets (when the speed is unchanged) and the expiry timer (when `expire-at` is unchanged). The quota used is only zeroed by a reset or by removing the user's limit.
+A reload replaces all limits with those of the config, and the limits set through the API are dropped. The state of a user that keeps a limit survives: the quota used, the speed buckets (when the speed is unchanged) and the expiry timer (when `expire-at` is unchanged). The quota used is only zeroed by a reset or by removing the user's limit.
 
 ## API
 
@@ -51,7 +53,7 @@ Requests go to `external-controller` with the same `secret` as the rest of the A
 
 ### `GET /limits/users?inbound=…&user=…`
 
-The limits and their state; the parameters are optional. The list has the inbound defaults (`"user": "*"`), the users' own limits, and the users that got the default (`"inherited": true`).
+The limits and their state, with optional parameters. The list has the inbound defaults (`"user": "*"`), the users' own limits, and the users that got the default (`"inherited": true`).
 
 ```json
 [
@@ -71,7 +73,7 @@ The limits and their state; the parameters are optional. The list has the inboun
 
 ### `PUT /limits/users?inbound=…&user=…`
 
-Sets the limit of a user (`user=*`: the default of the inbound). The body is JSON with the keys of the `user-limits` section (or their camelCase forms) and the same units; a missing key is no limit. The user's quota usage is kept. The response is the state of the limit.
+Sets the limit of a user (`user=*` sets the default of the inbound). The body is JSON with the keys of the `user-limits` section (or their camelCase forms) and the same units, and a missing key means no limit. The user's quota usage is kept. The response is the state of the limit.
 
 ```bash
 curl -X PUT -H "Authorization: Bearer $SECRET" \
@@ -81,7 +83,7 @@ curl -X PUT -H "Authorization: Bearer $SECRET" \
 
 ### `DELETE /limits/users?inbound=…&user=…`
 
-Removes a limit; the user falls back to the default of the inbound, if any. `404` when there is no such limit.
+Removes a limit, and the user falls back to the default of the inbound, if there is one. The answer is `404` when there is no such limit.
 
 ### `POST /limits/users/reset-quota?inbound=…&user=…`
 

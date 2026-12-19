@@ -1,9 +1,11 @@
 ---
 title: Chains
-description: A chain group sends traffic through several hops in order (entry, then exit), and its health check names the hop that broke.
+description: A cascade through several servers as one chain group, with a check that names the hop that broke.
 ---
 
-A cascade sends traffic through more than one node: the client connects to an entry node, the entry node to an exit node, the exit node to the site. On the node that runs Citrus, a `chain` proxy group describes the hops after it in one place:
+A cascade sends traffic through more than one node: the client connects to an entry node, the entry node to an exit node, the exit node to the site. For example, the entry can sit close to your users and the exit where sites open freely.
+
+On the node that runs Citrus, one `chain` group describes the whole path after it. When the cascade stops working, its health check tells you right away which hop broke.
 
 ```yaml
 proxies:
@@ -37,7 +39,9 @@ A chain is built from `dialer-proxy`: every hop after the first one is dialed th
 
 The first hop is used as it is, and can be anything: a proxy, a group (several entry nodes), a group over a provider, `DIRECT`.
 
-The wiring is part of the proxies: an exit of a chain always goes through the entry, also when a rule or another group uses it. That is what a cascade needs, and it is what makes failover across exits work: the health checks of the `exits` group above test every exit through the entry, so the group switches to an exit that works through the entry. Without a chain the same config can be written by hand with `dialer-proxy` on every exit; `dialer-proxy` itself works as before.
+The wiring is part of the proxies: an exit of a chain always goes through the entry, even when a rule or another group uses it. That is what a cascade needs, and it is what makes failover across exits work. The `exits` group of the example above tests every exit through the entry and switches to one that works through it.
+
+Without a chain the same config is written by hand, with `dialer-proxy` on every exit. `dialer-proxy` itself works as before.
 
 The config does not load when:
 
@@ -51,19 +55,19 @@ The options of a chain are `url`, `interval` (300 seconds by default), `timeout`
 
 ## Health of a chain
 
-The health check tests the whole chain with one request, through all the hops. When it fails, it tests the hops from the first one: testing hop *k* goes through hops 1 to *k*−1, so the first hop that fails is the one that breaks the chain (or the link to it). The result is shown:
+A chain is tested with one request through all the hops. When that fails, the hops are tested one by one from the first, and hop *k* is tested through hops 1 to *k*−1. So the first hop that fails is the one that breaks the chain (or the link to it). The result is shown:
 
 - in `GET /proxies/cascade`: `hops` (`name`, `position`, `alive`: `true`, `false`, or `null` when unknown), `chainAlive`, and for a broken chain `failedHop`, `failedHopPosition`, `chainError`;
 - by `GET /group/cascade/delay`: an error that names the hop, such as `chain cascade: hop 2 [exit-de] failed, the hops before it are alive`;
 - in the [metrics](/Citrus/en/start/metrics/): `citrus_chain_alive{chain}` and `citrus_chain_hop_alive{chain,hop,position}`;
 - as a `chain.health` [event](/Citrus/en/start/events/) when the state changes.
 
-A hop is tested by fetching the test URL from it. A hop that is only allowed to reach the next one (not the internet) fails that test; when the chain breaks after such a hop, it is reported in place of the real one.
+A hop is tested by fetching the test URL from it. A hop that may only reach the next one, not the internet, fails that test. When the chain breaks after such a hop, it is named instead of the real culprit.
 
-The hops record their own delays too: a hop that is a proxy or a group has the history of its tests in `/proxies` and `citrus_proxy_alive`.
+The hops record their own delays too: the test history of a hop that is a proxy or a group is in `/proxies` and in `citrus_proxy_alive`.
 
 ## Traffic, users and UDP
 
-- `/connections` shows a connection of a chain with `chains` such as `["exit-de", "exits", "cascade"]`: the outbound that carried it, then the groups. The connections of the earlier hops are internal and not listed.
-- The traffic of a user is counted once, on the user's connection, and [user limits](/Citrus/en/start/user-limits/) apply to it; the hops do not count it again.
-- UDP goes through the chain when the last hop supports it. A protocol that carries UDP inside its stream (VLESS, Trojan, Shadowsocks with UDP over TCP) needs only TCP from the hops before it; one that sends UDP datagrams (Shadowsocks UDP, Hysteria2, TUIC) needs UDP from every hop before it (for example `udp: true` on a SOCKS5 hop).
+- `/connections` shows a connection of a chain with `chains` such as `["exit-de", "exits", "cascade"]`: first the outbound that carried it, then the groups. The connections of the earlier hops are internal and not listed.
+- A user's traffic is counted once, on the user's connection, and [user limits](/Citrus/en/start/user-limits/) apply to it. The hops do not count it again.
+- UDP goes through the chain when the last hop supports it. A protocol that carries UDP inside its stream (VLESS, Trojan, Shadowsocks with UDP over TCP) needs only TCP from the hops before it. One that sends UDP datagrams (Shadowsocks UDP, Hysteria2, TUIC) needs UDP from every hop before it, for example `udp: true` on a SOCKS5 hop.

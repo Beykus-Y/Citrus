@@ -1,15 +1,15 @@
 ---
 title: Event stream
-description: GET /events pushes what happens in the core (logins, user limits, user changes, reloads, provider updates, listeners, chain health, Windows TUN egress flags) so a panel does not have to poll.
+description: How a panel learns that a user ran out of quota, a listener failed to start or a cascade broke, at that very moment and without polling.
 ---
 
-`GET /events` on the controller streams the events of the core as they happen: a panel learns that a user ran out of quota, that a listener failed to start or that a provider update failed without polling `/traffic/users`, `/limits/users` and the rest.
+A panel does not have to poll the core every few seconds to learn that a user ran out of quota, a listener failed to start or a provider did not update. `GET /events` on the controller sends such events as they happen, so there is no need to poll `/traffic/users`, `/limits/users` and the rest for them.
 
 ## Connecting
 
 The stream works like `/logs` and `/traffic`:
 
-- **WebSocket** when the request asks for an upgrade: one JSON event per text message. A browser first obtains a [one-time ticket](/Citrus/en/security/#controller-websockets) with `POST /auth/ws-ticket`, then sends `?ticket=` on the upgrade request. Include the same event filters in the ticket request; obtain a new ticket on every reconnect.
+- **WebSocket** when the request asks for an upgrade: one JSON event per text message. A browser first obtains a [one-time ticket](/Citrus/en/security/#controller-websockets) with `POST /auth/ws-ticket`, then sends `?ticket=` on the upgrade request. Include the same event filters in the ticket request. Every reconnect needs a new ticket.
 - **Server-Sent Events** with `Accept: text/event-stream`: `event: <type>` and `data: <json>` lines.
 - **Newline-delimited JSON** otherwise: a chunked `application/x-ndjson` response, one event per line.
 
@@ -19,7 +19,7 @@ It is behind the controller `secret` and the `external-controller-cors` rules li
 curl -N -H "Authorization: Bearer $SECRET" 'http://127.0.0.1:9090/events?types=user.limit,inbound.state'
 ```
 
-`?types=` takes a comma-separated list of types; without it every type is streamed. An unknown type answers 400.
+`?types=` takes a comma-separated list of types, and without it every type is streamed. An unknown type answers 400.
 
 ## Events
 
@@ -43,15 +43,15 @@ Every event is a JSON object with `type`, `time` (RFC 3339) and `data`:
 
 ### Aggregation of `auth`
 
-A scanner must not flood the stream, so `auth` events are aggregated in windows of 5 seconds. The first attempt of a client address (the port is ignored) with a given outcome is sent at once with `count: 1`; its repetitions in the window are sent in one event with `repeated: true` and their `count` when the window ends. Up to 256 clients are tracked per window; the attempts of the others are summed into one event per result with `overflow: true`.
+A scanner must not flood the stream, so `auth` events are aggregated in windows of 5 seconds. The first attempt from a client address (the port is ignored) with a given outcome is sent at once, with `count: 1`. Its repetitions in the window come in one event with `repeated: true` and their `count` when the window ends. Up to 256 clients are tracked per window, and the attempts of the others are summed into one event per result with `overflow: true`.
 
-A success is a user whose counter sees an address that is not online for it yet (the address of `max-ips`), so it is reported only while [user traffic](/Citrus/en/start/user-stats/) or [user limits](/Citrus/en/start/user-limits/) are on. Every connection of a user is not an event.
+A success is a user whose counter sees an address that is not online for that user yet (the address of `max-ips`). So successes are reported only while [user traffic](/Citrus/en/start/user-stats/) or [user limits](/Citrus/en/start/user-limits/) are on, and not every connection of a user is an event.
 
-A `user.limit` rejection is reported at most once a second per user, like the log line; `suppressed` is the number of rejections in between (they are all counted in `/traffic/users`).
+A `user.limit` rejection is reported at most once a second per user, like the log line. `suppressed` is the number of rejections in between, and they are all counted in `/traffic/users`.
 
 ## Delivery
 
-Events are best-effort: each stream has a buffer of 256 events, and a stream that falls behind loses events instead of slowing the core, which the `dropped` event reports. Events that happened while no stream was open are not kept: after a reconnect, read the state from `/traffic/users`, `/limits/users` and `/inbounds/{name}/users`.
+Events are best-effort. Each stream has a buffer of 256 events, and a stream that falls behind loses events instead of slowing the core, which the `dropped` event reports. Events that happened while no stream was open are not kept, so after a reconnect read the state from `/traffic/users`, `/limits/users` and `/inbounds/{name}/users`.
 
 With no stream open the hooks cost one atomic load. The [metrics](/Citrus/en/start/metrics/) report `citrus_event_subscribers`, `citrus_events_published_total{type}` and `citrus_events_dropped_total`.
 

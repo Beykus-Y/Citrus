@@ -1,9 +1,13 @@
 ---
 title: Desync outbound
-description: A desync outbound is a DIRECT connection adapted to networks with DPI filtering. It changes how the first TLS ClientHello is sent, not what the server receives.
+description: How to open a site directly where DPI blocks it by the name in TLS, with a DIRECT that sends the first ClientHello in its own way.
 ---
 
-A `desync` outbound adapts direct connections to networks with DPI filtering. It dials like `DIRECT` and transforms the first TLS ClientHello of the connection before it is sent: the ClientHello is split into several TLS records or TCP writes, a piece can go out with a hop limit that expires on the way or be followed by an urgent byte, and a low-TTL decoy can take the place of the first transmission. The server still receives the same handshake. Everything after the ClientHello, and any connection that does not start with one, passes unchanged. It is not a tunnel and needs no server. The transformations come from the [desync](https://github.com/Nemu-x/desync) library, v0.1.0.
+When a network blocks a site by the server name in TLS and you would rather not send it through a VPN, `desync` may open it directly. It is a `DIRECT` that sends the first TLS ClientHello in its own way: so that DPI cannot read the server name in it, while the server gets the same handshake as always.
+
+The methods come from the [desync](https://github.com/Nemu-x/desync) library. The ClientHello can be split into several TLS records or TCP writes, a piece can go out with a hop limit that expires on the way or be followed by an urgent byte, and a low-TTL decoy can take the place of the first transmission. Everything after the ClientHello, and any connection that does not start with one, passes unchanged. It is not a tunnel and needs no server.
+
+In this example YouTube tries desync first, and goes through a VPN node when that does not help:
 
 ```yaml
 proxies:
@@ -58,9 +62,9 @@ rules:
 | `udp.quic-only` | Burst only before datagrams that look like a QUIC client Initial; other UDP passes untouched and does not count towards `packets`. |
 | `interface-name`, `routing-mark`, `ip-version` | As for `direct`. |
 
-At least one of `tlsrec`, `split`, `random`, `fake` or `udp` is required. `tfo`, `mptcp` and `dialer-proxy` are refused: with TFO the ClientHello would leave with the SYN, before it could be split. A method that the operating system does not implement is a config error that names the system and the reason, never a silent DIRECT.
+At least one of `tlsrec`, `split`, `random`, `fake` or `udp` is required. `tfo`, `mptcp` and `dialer-proxy` are refused: with TFO the ClientHello would leave with the SYN, before it could be split. A method the operating system does not implement is a config error that names the system and the reason, never a silent DIRECT.
 
-The ClientHello of a VLESS, Trojan or AnyTLS proxy's connection to its server is cut by [`fragment-opts`](/Citrus/en/start/fragment/) on the proxy itself.
+The ClientHello that a VLESS, Trojan or AnyTLS proxy sends to its server is cut not by desync but by [`fragment-opts`](/Citrus/en/start/fragment/) on the proxy itself.
 
 ## Operating systems
 
@@ -75,14 +79,24 @@ The ClientHello of a VLESS, Trojan or AnyTLS proxy's connection to its server is
 | `fake.auto-ttl` | fallback `ttl` only⁴ | IPv6; IPv4 uses the fallback `ttl`⁴ | IPv6; IPv4 uses the fallback `ttl`⁴ | — |
 | `udp` (with `template`, `sni`, `quic-only`) | ✓ | ✓ | ✓ | ✓ |
 
-¹ Windows reports send-queue progress through counters (`SIO_TCP_INFO`), not the queue itself, so a wait can end early. ² macOS cannot see unsent bytes: the low-hop piece is written once the send buffer is empty, the transmission is inferred. ³ macOS cannot make a retransmission carry other bytes than the first transmission. ⁴ No unprivileged interface reports the TTL of a TCP socket's received packets on Windows, macOS or Linux IPv4. `auto-ttl` without `ttl` is a config error on Windows, and on Linux with `ip-version: ipv4-only`; on Linux with IPv6 enabled it is accepted, and an IPv4 connection then fails at its first write (a warning is logged). Android behaves like Linux here. ⁵ Per connection: Android does not let apps read the unsent bytes of a socket through `SIOCOUTQNSD`, so they are read from `TCP_INFO`, which needs Linux 4.6 or later. The config is accepted and the log says that the method is verified per connection; on a kernel without that field the connection fails before anything is sent, with an error that names the method. Nothing is replaced by a pause or another method.
+¹ Windows reports send-queue progress through counters (`SIO_TCP_INFO`), not the queue itself, so a wait can end early.
+
+² macOS cannot see unsent bytes. The low-hop piece is written once the send buffer is empty, and the transmission is inferred, not observed.
+
+³ macOS cannot make a retransmission carry other bytes than the first transmission.
+
+⁴ No unprivileged interface reports the TTL of a TCP socket's received packets on Windows, macOS or Linux IPv4. `auto-ttl` without `ttl` is a config error on Windows and on Linux with `ip-version: ipv4-only`. On Linux with IPv6 enabled it is accepted, but an IPv4 connection then fails at its first write, and a warning is logged. Android behaves like Linux here.
+
+⁵ Checked per connection. Android does not let apps read the unsent bytes of a socket through `SIOCOUTQNSD`, so they are read from `TCP_INFO`, which needs Linux 4.6 or later. The config is accepted, and the log says that the method is checked per connection. On a kernel without that field the connection fails before anything is sent, with an error that names the method. Nothing is replaced by a pause or another method.
 
 ## Routing
 
-The outbound is routed like any other: rules and groups pick it by name, and the global `DIRECT` is not changed. Health checks and URL tests of the outbound go through the transformation, so a fallback or url-test group can switch to a proxy node when the desync route stops working and back when it recovers. It resolves names with `direct-nameserver` like DIRECT, keeps the address an IP rule was checked against, and refuses a connection that is its own coming back through a Citrus listener. A server inbound user cannot reach private or loopback addresses through it, as through DIRECT.
+The outbound is routed like any other: rules and groups pick it by name, and the global `DIRECT` does not change. Health checks and URL tests of the outbound go through the transformation too. So a fallback or url-test group switches to a proxy node when the desync route stops working, and back when it recovers.
 
-TTL values such as 4 are examples, not defaults that suit every network: the fake has to expire after the filtering equipment and before the server. Whether a method helps depends on the network; a local test only shows that the bytes are sent as configured.
+Like DIRECT, it resolves names with `direct-nameserver`, keeps the address an IP rule was checked against, and refuses a connection of its own that comes back through a Citrus listener. A server inbound user cannot reach private or loopback addresses through it, just as through DIRECT.
+
+TTL values such as 4 are examples, not numbers that suit every network: the fake has to expire after the filtering equipment but before the server. Whether a method helps depends on the network. A local test only shows that the bytes went out as configured.
 
 ## Controller API
 
-`GET /proxies` shows the outbound with `"type": "Desync"` and a `desync` object: the active `strategy` (`static`, the configured options) and the `tcp` options with the defaults filled in (`split-wait`, `split-wait-timeout`, `disorder`, `oob`, `random`, `fake`). Under `fake`, `last-ttl` is the hop limit the latest fake was sent with and whether `auto-ttl` derived it (`null` before the first fake). With `udp`, its options and the counters of original and fake datagrams, fake errors and peers. The counters show that datagrams were sent, not that they helped.
+`GET /proxies` shows the outbound with `"type": "Desync"` and a `desync` object. It holds the active `strategy` (`static`, the configured options) and the `tcp` options with the defaults filled in (`split-wait`, `split-wait-timeout`, `disorder`, `oob`, `random`, `fake`). Under `fake`, `last-ttl` tells the hop limit the latest fake was sent with and whether `auto-ttl` derived it (`null` before the first fake). With `udp`, the object also has its options and the counters of original and fake datagrams, fake errors and peers. The counters show that datagrams were sent, not that they helped.

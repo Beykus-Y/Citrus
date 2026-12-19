@@ -1,7 +1,9 @@
 ---
 title: Security
-description: How to report a vulnerability in Citrus, and what has been done to harden the core.
+description: How to report a vulnerability in Citrus, and what has been done to make a server on it hard to break.
 ---
+
+A VPN server sits on the open internet, and your users are not the only ones knocking. This page explains how to report a vulnerability to us, and what has been done to make a server on Citrus hard to break or abuse.
 
 ## Reporting a vulnerability
 
@@ -20,38 +22,41 @@ Send issues in the forks [getmikan/utls](https://github.com/getmikan/utls), [get
 
 ## Supported versions
 
-Fixes land on `dev`, then in `main` and in releases. There are no maintenance branches for older versions: update to the latest build.
+Fixes land on `dev` first and ship with the next release. There are no maintenance branches for older versions, so update to the latest build.
 
 ## What has been done
 
-Fixes from core/fork reviews and static audits are listed in the [changelog](/Citrus/en/changelog/#hardening), with their PRs and validation. New reports are checked against the current code: an earlier changelog entry alone does not establish that a new finding is closed. Compatibility limitations are recorded below.
+Fixes from the reviews of the core and the forks and from the static audits are listed in the [changelog](/Citrus/en/changelog/#hardening), with their PRs and validation. We check every new report against the current code: an earlier fix in the changelog does not by itself mean that a new finding is closed. The limitations kept for compatibility are described [below](#compatibility-limitations).
 
 ### Controller
 
-- Without a `secret` the controller does not listen on a network address; on loopback without a secret it refuses browser requests from other sites and DNS rebinding.
-- The unix socket and the named pipe are owner-only; the `secret` is checked on every listener, `/debug` included.
-- A changed `secret` takes effect at once and closes open streams; connections are bounded in header time and idle time.
+- Every TCP controller needs a `secret`, even on loopback, and plain HTTP works only on loopback. A controller without a secret (TLS with verified client certificates) refuses browser requests from other sites and DNS rebinding. See [Controller security](/Citrus/en/start/controller/).
+- The unix socket and the named pipe are owner-only. The `secret` is checked on every listener, `/debug` included.
+- A changed `secret` takes effect at once and closes open streams. Connections are bounded in header time and idle time.
 - The API does not return inbound passwords and keys, and `external-ui` cannot point at the folder that holds the config and keys.
 
 ### Authentication on inbounds
 
 - The HTTP proxy authenticates every request, not only the first one on a connection.
 - UDP through SOCKS5 works only with an open association, bound to its user and port.
-- Changing a user's password or removing the user closes its sessions; empty user names are refused.
+- Changing a user's password or removing the user closes their sessions. Empty user names are refused.
 - UDP sessions are keyed by inbound and user, so one user's rules and limits never apply to another.
-- One sing-mux connection (smux, yamux, h2mux) on any inbound that accepts it (Shadowsocks, Trojan, VLESS, Hysteria2, TUIC, ShadowQUIC, Sudoku, AnyTLS, TrustTunnel) holds at most 1024 sub-streams, TCP and UDP together (`mux-option: { max-streams: N }` changes it where the inbound has `mux-option`; 0 and negative values mean 1024). A sub-stream over the cap is closed as soon as it is accepted, while the connection and its other sub-streams keep working; a `warning` line is logged at most once a second per connection. A sub-stream that sends no request header within 15 seconds stops waiting for it, and after 20 seconds it is closed and gives its slot back.
+- One sing-mux connection (smux, yamux, h2mux) holds at most 1024 sub-streams, TCP and UDP together. This applies to every inbound that accepts it: Shadowsocks, Trojan, VLESS, Hysteria2, TUIC, ShadowQUIC, Sudoku, AnyTLS, TrustTunnel.
+  - `mux-option: { max-streams: N }` changes the cap where the inbound has `mux-option`. 0 and negative values mean 1024.
+  - A sub-stream over the cap is closed as soon as it is accepted, while the connection and its other sub-streams keep working. A `warning` line is logged at most once a second per connection.
+  - A sub-stream that sends no request header within 15 seconds stops waiting for it, and after 20 seconds it is closed and gives its slot back.
 - A client address from proxy headers is accepted only from the listed `trusted-proxies`.
-- The users of the server inbounds cannot reach the loopback, the private networks, the cloud metadata services or this host through `DIRECT`, whatever the rules say: the [egress guard](/Citrus/en/start/server-profile/#egress-guard).
+- The users of the server inbounds cannot reach the loopback, the private networks, the cloud metadata services or this host through `DIRECT`, whatever the rules say. See the [egress guard](/Citrus/en/start/server-profile/#egress-guard).
 
 ### Pre-authentication resources
 
-- The shared TCP wrapper for REALITY, ShadowTLS, JLS and ResTLS permits up to 256 pending handshakes per listener and closes them after 15 seconds. Classification as a client or fallback lifts this deadline; fallback limits are separate from the handshake.
-- State a client can create before its credentials are checked (XHTTP sessions, 0-RTT tickets, QUIC streams, multiplexed streams, fragment reassembly) is bounded in count, size and time.
+- The shared TCP wrapper for REALITY, ShadowTLS, JLS and ResTLS permits up to 256 pending handshakes per listener and closes them after 15 seconds. Once the connection is known to be a client or a fallback, the deadline is lifted. Fallback limits are set separately from the handshake.
+- The state a client can create before its credentials are checked is bounded in count, size and time. That means XHTTP sessions, 0-RTT tickets, QUIC streams, multiplexed streams and fragment reassembly.
 - Lengths declared by the peer are checked before memory is allocated.
 
 ### Downloads and files
 
-- Provider responses, geodata, UI archives and update packages are bounded in size, and archives in entry count.
+- Provider responses, geodata, UI archives and update packages are bounded in size, and archives in entry count too.
 - Paths are checked with symlinks resolved, and provider files are written atomically.
 - A public URL cannot redirect a download into the internal network.
 - New config, provider and cache files are created owner-only.
@@ -59,27 +64,33 @@ Fixes from core/fork reviews and static audits are listed in the [changelog](/Ci
 ### TLS and updates
 
 - TLS 1.2 minimum on every TLS inbound and on the controller.
-- The forks [getmikan/tls](https://github.com/getmikan/tls) and [getmikan/utls](https://github.com/getmikan/utls) carry the crypto/tls security fixes from Go 1.26 (ECH outer extension validation, CVE-2026-97031, and a KeyUpdate bound).
-- Self-update requires an Ed25519-signed, expiring manifest bound to the channel, build sequence, platform, file name, size and SHA-256. Two embedded release keys support overlap rotation; revoked IDs are rejected and per-channel sequence state prevents rollback.
-- Remote GEO databases can be pinned per type with `geox-sha256`: a database with another SHA-256 is rejected. Without a pin the database is accepted as is, since its publishers sign none.
-- The Mozilla root bundle is committed to the repository instead of being copied from the CI runner, and state interception CAs are never trusted by default; see [Root certificates](#root-certificates).
+- Self-update installs only a build from a release manifest signed with Ed25519. The manifest is bound to the channel and the platform, names the package's file name, size, SHA-256 and build number, and expires after a while. Two embedded keys let the key change without a gap in updates, revoked keys are rejected, and the per-channel build number keeps the core from being rolled back to an older build.
+- A dashboard from `external-ui-url` downloads only over HTTPS and only with a pinned `external-ui-sha256`.
+- Remote GEO databases can be pinned per type with `geox-sha256`, and a database with another SHA-256 is rejected. Without a pin the database is accepted as is, since its publishers sign none.
+- The Mozilla root bundle is committed to the repository instead of being copied from the CI runner. State interception CAs are not trusted by default, see [Root certificates](#root-certificates).
+- The forks [getmikan/tls](https://github.com/getmikan/tls) and [getmikan/utls](https://github.com/getmikan/utls) carry the crypto/tls security fixes from Go 1.26: ECH outer extension validation (CVE-2026-97031) and a KeyUpdate bound.
 
 ### Build and CI
 
-- Every GitHub Action is pinned to a commit SHA, and the Docker base images and test images by digest; updates come in through Dependabot.
+- Every GitHub Action is pinned to a commit SHA, the Docker base images and test images are pinned by digest, and updates come in through Dependabot.
 - CI tokens get the least privilege: read-only for the build, only the needed scopes for publishing releases and images.
-- CodeQL, govulncheck, dependency review, `go vet` and a `go mod tidy` check run on every PR.
-- The Xray and mihomo binaries used by the interop tests are checked against a pinned SHA-256.
+- govulncheck, dependency review, `go vet` and a `go mod tidy` check run on every PR. CodeQL runs after every merge into `dev` and `main` and once a week.
+- The Xray, mihomo and sing-box binaries used by the [compatibility tests](/Citrus/en/compatibility/) are checked against a pinned SHA-256.
 
 ## Root certificates
 
 This covers the core's own TLS clients: TLS, WebSocket and gRPC transports of VLESS and Trojan, HTTP and SOCKS over TLS, Hysteria2, TUIC, DoH, DoT and DoQ, and provider and geodata downloads.
 
-- **Bundle.** The binary embeds Mozilla's root store as extracted by curl (`component/ca/ca-certificates.crt`, from [curl.se/ca/cacert.pem](https://curl.se/docs/caextract.html)); the date of the Mozilla data is in the file's header. `make ca-bundle` refreshes it and checks the SHA-256 that curl publishes.
-- **Sources.** `tls.ca-roots` chooses where trusted roots come from: `both` (the default) is the system pool plus the bundle, `bundle` uses only the bundle so CAs installed on the device are ignored, `system` uses only the system pool. The `DISABLE_SYSTEM_CA` and `DISABLE_EMBED_CA` environment variables still narrow `both`.
-- **Denylist.** Some state CAs exist to intercept TLS, and once installed on a device they would let their operator read proxied traffic. The core never trusts them, whether they come from the system or from the bundle: the Russian Trusted Root CA and Russian Trusted Sub CA (the 2022 and 2024 keys), and Kazakhstan's Qaznet Trust Network and Information Security Certification Authority (2019-2021). Entries are matched by the SHA-256 of the public key, so a re-issued certificate with the same key is caught too. A chain through such a CA fails with `certificate chain goes through the distrusted CA`. The list and its sources are in `component/ca/denylist.go`.
+- **Bundle.** The binary embeds Mozilla's root store as extracted by curl (`component/ca/ca-certificates.crt`, from [curl.se/ca/cacert.pem](https://curl.se/docs/caextract.html)). The date of the Mozilla data is in the file's header. `make ca-bundle` refreshes it and checks the SHA-256 that curl publishes.
+- **Sources.** `tls.ca-roots` chooses where trusted roots come from:
+  - `both` (the default): the system pool plus the bundle;
+  - `bundle`: only the bundle, so CAs installed on the device are ignored;
+  - `system`: only the system pool.
+
+  The `DISABLE_SYSTEM_CA` and `DISABLE_EMBED_CA` environment variables still narrow `both`.
+- **Denylist.** Some state CAs exist to intercept TLS: once such a CA is installed on a device, its operator can read proxied traffic. The core never trusts them, whether they come from the system or from the bundle. The list holds the Russian Trusted Root CA and Russian Trusted Sub CA (the 2022 and 2024 keys), and Kazakhstan's Qaznet Trust Network and Information Security Certification Authority (2019–2021). Entries are matched by the SHA-256 of the public key, so a re-issued certificate with the same key is caught too. A chain through such a CA fails with `certificate chain goes through the distrusted CA`. The list and its sources are in `component/ca/denylist.go`.
 - **Opting out.** `tls.ca-denylist: false` trusts these CAs again. To trust only one of them, add it to `tls.custom-certifactes`: chains anchored at a custom certificate are exempt from the denylist.
-- **Pinning.** `fingerprint` and `skip-cert-verify` are explicit choices for a single proxy, the denylist does not apply to them.
+- **Pinning.** `fingerprint` and `skip-cert-verify` are explicit choices for a single proxy, and the denylist does not apply to them.
 - **Exception.** The Tailscale control client adds these roots to the system pool itself, so `bundle` does not narrow it and the denylist does not apply there.
 
 ```yaml
@@ -92,15 +103,17 @@ tls:
 
 A browser dashboard first sends `POST /auth/ws-ticket` with `Authorization: Bearer <secret>`, `Content-Type: application/json` and `{"path":"/events?types=auth"}`. Success returns HTTP 201 and `{"ticket":"...","expires_in":30}` with `Cache-Control: no-store`. It then opens `/events?types=auth&ticket=...` over WebSocket. Every reconnect needs a new ticket.
 
-A ticket lasts 30 seconds, is atomically redeemed for one authentication attempt, and permits only a GET upgrade to its specified stream with the same query parameters. If issuance included an Origin header, it must match on connection. Supported streams are `/events`, `/logs`, `/traffic`, `/traffic/users`, `/memory` and `/connections`. Tickets cannot call the REST API or mint more tickets. Each controller handler permits up to 1024 outstanding tickets; issuance over the cap returns HTTP 429, and expired entries release capacity. Recreating the controller, including secret rotation, invalidates outstanding tickets.
+A ticket lasts 30 seconds and is used up by the first authentication attempt. It permits only a GET upgrade to its stream with the same query parameters. If issuance included an Origin header, it must match on connection. Supported streams are `/events`, `/logs`, `/traffic`, `/traffic/users`, `/memory` and `/connections`. A ticket cannot call the REST API or mint more tickets.
 
-Native clients can continue sending a bearer header during the WebSocket upgrade. Older browser dashboards can explicitly enable `external-controller-allow-legacy-websocket-token: true`, disabled by default. This accepts the old `?token=<secret>` on WebSocket streams and emits a warning: the URL again contains the main reusable secret, so this is a compatibility mode, not a fix for that exposure. Normal mode places only a short-lived one-time ticket in the URL.
+Each controller handler permits up to 1024 outstanding tickets. Issuance over the cap returns HTTP 429, and expired tickets free their place. Recreating the controller, a secret change included, invalidates outstanding tickets.
+
+Native clients can keep sending a bearer header during the WebSocket upgrade. Older browser dashboards can enable `external-controller-allow-legacy-websocket-token: true`, which is off by default. It accepts the old `?token=<secret>` on WebSocket streams and logs a warning. The URL then holds the main reusable secret again, so this is a compatibility mode, not a fix for that exposure. In normal mode the URL holds only a short-lived one-time ticket.
 
 ## Compatibility limitations
 
-- **Sudoku:** the current handshake treats knowledge of the configured `key` as the access secret and does not prove possession of a separate private key. Keep this value secret even when a tool calls it a public key. Adding such proof requires a protocol change; compatibility is preserved, and this finding is not claimed fixed.
-- **KCPTun:** a default-key warning and resource bounds do not replace a unique secret. The shared legacy key remains available for compatibility; without an explicit `key`, this transport does not have a server-specific secret.
+- **Sudoku:** the current handshake treats knowledge of the configured `key` as the access secret and does not prove possession of a separate private key. Keep this value secret even when a tool calls it a public key. Such proof needs a protocol change. Compatibility is preserved, and this finding is not claimed fixed.
+- **KCPTun:** a default-key warning and resource bounds do not replace a unique secret. The shared legacy key remains available for compatibility, so without an explicit `key` this transport does not have a server-specific secret.
 
 ## Next
 
-Release signing and verifying downloaded dashboards and geodata are on the [roadmap](/Citrus/en/roadmap/).
+What we plan to harden next is on the [roadmap](/Citrus/en/roadmap/).

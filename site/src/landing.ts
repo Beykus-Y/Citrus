@@ -1,13 +1,16 @@
 // Texts of the landing page, the header and the footer in both languages. Docs pages live
 // in src/content/docs (Russian) and src/content/docs/en (English); news posts in
 // src/content/news/<lang>.
+//
+// Each section of the landing says one thing, once: the hero the promise, the cards what
+// Citrus adds to mihomo (each links to its page), the next block what stays as in mihomo,
+// the mikan block how the core and the panel fit together, then where to download it and
+// where to read on. Details live in the docs, not here; see site/WRITING.md.
 
 export const links = {
 	github: 'https://github.com/getmikan/Citrus',
 	releases: 'https://github.com/getmikan/Citrus/releases',
 	latest: 'https://github.com/getmikan/Citrus/releases/latest',
-	prereleaseMain: 'https://github.com/getmikan/Citrus/releases/tag/Prerelease-main',
-	prereleaseDev: 'https://github.com/getmikan/Citrus/releases/tag/Prerelease-dev',
 	issues: 'https://github.com/getmikan/Citrus/issues',
 	license: 'https://github.com/getmikan/Citrus/blob/main/LICENSE',
 	config: 'https://github.com/getmikan/Citrus/blob/main/docs/config.yaml',
@@ -30,123 +33,88 @@ export const dateFormat = (lang: Lang, date: Date) =>
 export const strings = {
 	ru: {
 		hero: {
-			title: 'Сетевое ядро Mikan',
-			lead: 'Citrus — ядро VPN-сервиса Mikan, форк mihomo. Совместим с Xray, включая пост-квантовый REALITY, XHTTP и ECH; считает трафик, лимиты и события по каждому пользователю; строит каскады и отдаёт метрики. Конфиг тот же, что у mihomo. GPL-3.0.',
-			note: 'Один бинарник для Linux, Windows, macOS, FreeBSD и Android.',
+			title: 'Ядро, которое знает каждого пользователя',
+			lead: 'Citrus\u00a0— ядро mikan, наш форк mihomo. Мы научили его служить многим людям сразу: он считает трафик каждого, сам держит лимиты и принимает и Clash-, и Xray-приложения. Конфиг тот же, что у mihomo, так что ваш, скорее всего, подойдёт как есть.',
+			note: 'Эта команда запускает ядро с config.yaml из указанной папки.',
 			primary: 'Начать',
 			secondary: 'Скачать',
 			art: 'Лайм, символ Citrus',
 		},
-		features: {
-			title: 'Что умеет',
-			items: [
-				{
-					title: 'Входящие',
-					text: 'HTTP, HTTPS, SOCKS, mixed, redirect и TPROXY. Плюс серверные листенеры для VLESS, Trojan, Hysteria2, TUIC, AnyTLS и других.',
-				},
-				{
-					title: 'Исходящие протоколы',
-					text: 'VLESS с REALITY, Trojan, Shadowsocks, Hysteria2, TUIC, AnyTLS, TrustTunnel, Snell, WireGuard и другие.',
-				},
-				{
-					title: 'TUN',
-					text: 'Весь трафик системы через ядро, с настраиваемым сетевым стеком.',
-				},
-				{
-					title: 'DNS',
-					text: 'DNS over HTTPS, TLS и QUIC, fake IP и правила маршрутизации для DNS-запросов.',
-				},
-				{
-					title: 'Правила',
-					text: 'Маршрутизация по домену, диапазону IP, geodata, процессу и логическим комбинациям правил.',
-				},
-				{
-					title: 'Провайдеры и группы',
-					text: 'Удалённые провайдеры прокси и правил, проверки доступности, fallback и балансировка нагрузки.',
-				},
-				{
-					title: 'API контроллера',
-					text: 'HTTP и WebSocket API, совместимые с клиентами и дашбордами для mihomo, например MetaCubeXD.',
-				},
-			],
-		},
 		why: {
-			title: 'Зачем отдельное ядро',
-			lead: 'Mikan — VPN-сервис: на его нодах ядро работает сервером для многих пользователей сразу. mihomo писался как клиент, и многого, что нужно ноде, в нём нет. Citrus добавляет это в само ядро.',
+			title: 'Что Citrus добавил к mihomo',
+			lead: 'mihomo писался как клиент: одно устройство, один человек. На ноде mikan ядро работает сервером для многих людей сразу, и ему нужно знать каждого. Вот что для этого появилось в Citrus.',
 			items: [
 				{
-					title: 'Совместимость с Xray',
-					text: 'Пост-квантовый REALITY (X25519MLKEM768 и ML-DSA-65) на клиенте и сервере, XHTTP с поведением и значениями по умолчанию как у Xray, ключи и ссылки ECH в форматах Xray. Всё это проверяют автотесты против Xray v26.11.9.',
+					title: 'Знает каждого пользователя',
+					text: 'Трафик и адреса каждого человека считаются в самом ядре. О важном, например о кончившейся квоте, ядро сообщает само, а метрики для Prometheus показывают, как идут дела.',
+					path: 'start/user-stats/',
 				},
 				{
-					title: 'Пользователи — часть ядра',
-					text: 'Трафик и онлайн-адреса каждого пользователя, лимиты скорости, соединений, адресов, квоты и срока, смена пользователей входящих без перезапуска. Через REST, Go API и поток событий /events.',
+					title: 'Сам держит лимиты',
+					text: 'Скорость, число соединений и адресов, квота и срок ограничиваются на сервере, и клиентский конфиг их не обойдёт. Когда срок кончился, можно оставить узкий доступ, чтобы человек спокойно продлил подписку.',
+					path: 'start/user-limits/',
 				},
 				{
-					title: 'Укреплённый сервер',
-					text: 'Ревью безопасности, ревью кода и статический аудит: контроллер без secret не слушает сеть, состояние до авторизации ограничено, каждый запрос проходит авторизацию, обновления сверяются с checksums.txt, CI закреплён по хешам.',
+					title: 'Меняет пользователей на лету',
+					text: 'Новый пользователь подключается сразу, у удалённого тут же закрываются соединения. Слушатель не перезапускается, и остальные ничего не замечают.',
+					path: 'start/inbound-users/',
 				},
 				{
-					title: 'Каскады',
-					text: 'Группа type: chain собирает цепочку «вход → выход» из прокси и групп, а проверка здоровья называет хоп, который сломался.',
+					title: 'Понимает Xray-приложения',
+					text: 'Постквантовый REALITY, XHTTP, ECH и fallbacks работают так, как их ждут приложения на Xray. Автотесты запускают против сервера Citrus настоящие клиенты Xray, mihomo и sing-box.',
+					path: 'compatibility/',
 				},
 				{
-					title: 'Наблюдаемость',
-					text: 'Prometheus /metrics, пробы /healthz и /readyz, события отклонённой авторизации и JSON-логи для Loki и ELK.',
+					title: 'Находит дорогу',
+					text: 'Каскад ведёт трафик через несколько серверов и показывает, на каком звене он оборвался. Исходящий desync и дробление ClientHello помогают пройти через сети с DPI.',
+					path: 'start/chains/',
 				},
 				{
-					title: 'Ничего лишнего',
-					text: 'VMess, SSR, Hysteria v1, TUIC v4, потоковые шифры Shadowsocks, v2ray-plugin и mKCP удалены: около 20 тысяч строк, которые сервису не нужны.',
+					title: 'Закрыт по умолчанию',
+					text: 'Контроллер не открывает порт без ключа, а обновление ставит только сборки с подписью релиза. Для сервера есть профиль без root, а код прошёл ревью безопасности и два аудита.',
+					path: 'security/',
 				},
 			],
 		},
-		compare: {
-			title: 'Citrus и mihomo',
-			lead: 'Формат конфига и API контроллера общие с mihomo, а клиенты на mihomo подключаются к серверу Citrus. В таблице только то, что уже влито в Citrus.',
-			headers: ['', 'Citrus', 'mihomo'],
-			rows: [
-				['Пост-квантовый REALITY', 'X25519MLKEM768 по умолчанию, ML-DSA-65, на сервере require-x25519mlkem768 и mldsa65-seed', 'X25519MLKEM768 только по флагу, без ML-DSA-65'],
-				['Статистика пользователей', 'Трафик и онлайн-IP по паре «входящий, пользователь», выборка с обнулением', 'Только общие счётчики'],
-				['Лимиты пользователей', 'Скорость, соединения, адреса, квота, срок', 'Нет'],
-				['Пользователи входящих', 'Меняются через REST, листенер не пересоздаётся', 'Только перезагрузкой конфига'],
-				['События и метрики', '/events (WebSocket, SSE, NDJSON), /metrics, /healthz, /readyz', 'Нет'],
-				['Каскады', 'Группа type: chain с проверкой каждого хопа', 'Только dialer-proxy'],
-				['Контроллер на сетевом адресе', 'Только с secret', 'Запускается и без secret'],
-				['Самообновление', 'Пакет сверяется с checksums.txt релиза', 'Без сверки'],
-				['Устаревшие протоколы', 'Удалены', 'Есть'],
+		same: {
+			title: 'Всё, что вы знаете по mihomo, на месте',
+			text: 'Тот же формат конфига, те же правила, DNS, TUN, провайдеры и группы. Дашборды вроде MetaCubeXD подключаются к контроллеру как раньше, а приложения на mihomo\u00a0— к серверу Citrus. Ушли только устаревшие протоколы, у которых давно есть замена, а несколько настроек по умолчанию стали строже.',
+			more: 'Что поменять при переходе',
+		},
+		mikan: {
+			title: 'Сделан вместе с mikan',
+			text: 'Citrus и панель mikan мы делаем как одну работу. Всё, что нужно панели, от учёта трафика до смены пользователей, сделано в самом ядре, а не в обёртке вокруг него. Ноды mikan встраивают Citrus как библиотеку, а приложение Mikan для Android запускает его на телефоне. При этом у ядра свои релизы, и без панели оно работает как обычный клиент или сервер.',
+			site: 'Сайт mikan',
+			code: 'mikan на GitHub',
+			art: 'Мандарин, символ mikan',
+		},
+		download: {
+			title: 'Скачать',
+			lead: 'Citrus\u00a0— один файл без зависимостей. Возьмите в релизах на GitHub сборку для своей системы. Для Linux есть ещё пакеты .deb, .rpm и .pkg.tar.zst со службой systemd.',
+			headers: ['Система', 'Файл'],
+			files: [
+				['Linux, x86-64', 'citrus-linux-amd64-<версия>.gz'],
+				['Linux, ARM', 'citrus-linux-arm64-<версия>.gz'],
+				['Windows', 'citrus-windows-amd64-<версия>.zip'],
+				['macOS, Apple Silicon', 'citrus-darwin-arm64-<версия>.gz'],
+				['macOS, Intel', 'citrus-darwin-amd64-<версия>.gz'],
+				['Android', 'citrus-android-arm64-v8-<версия>.gz'],
+				['FreeBSD', 'citrus-freebsd-amd64-<версия>.gz'],
 			],
-			more: 'Подробнее о совместимости',
+			arch: 'Файл amd64 рассчитан на процессоры x86-64-v3: Intel Haswell, AMD Excavator и новее. Для более старых есть amd64-compatible и amd64-v2, а ещё есть сборки для armv5–v7, 386, mips, riscv64, loong64, s390x и других.',
+			button: 'Все релизы',
+			docs: 'Как запустить',
 		},
 		quick: {
 			title: 'Документация',
 			items: [
-				{ title: 'Быстрый старт', text: 'Скачать, положить конфиг, запустить.', path: 'start/getting-started/' },
-				{ title: 'Переход с mihomo', text: 'Что поменять в конфиге и к чему готовиться.', path: 'migration/' },
-				{ title: 'Совместимость', text: 'Клиенты mihomo и Xray с сервером Citrus.', path: 'compatibility/' },
-				{ title: 'Дорожная карта', text: 'Что сделано и что дальше.', path: 'roadmap/' },
-				{ title: 'Изменения', text: 'Все влитые pull request’ы по темам.', path: 'changelog/' },
-				{ title: 'Безопасность', text: 'Как сообщить об уязвимости.', path: 'security/' },
+				{ title: 'Быстрый старт', text: 'От скачивания до первого запуска.', path: 'start/getting-started/' },
+				{ title: 'Переход с mihomo', text: 'Что поменять в конфиге и что стало строже.', path: 'migration/' },
+				{ title: 'Совместимость', text: 'Какие приложения подключаются к Citrus и как это проверяется.', path: 'compatibility/' },
+				{ title: 'Дорожная карта', text: 'Что уже сделано и над чем мы работаем сейчас.', path: 'roadmap/' },
+				{ title: 'Изменения', text: 'Каждое изменение со ссылкой на его pull request.', path: 'changelog/' },
+				{ title: 'Безопасность', text: 'Как сообщить об уязвимости и что уже защищено.', path: 'security/' },
 			],
-		},
-		download: {
-			title: 'Скачать',
-			lead: 'Готовые сборки лежат в релизах на GitHub. Файлы называются',
-			naming: 'citrus-<os>-<arch>-<версия>',
-			naming2: ': в релизе версия — это тег (citrus-linux-arm64-v1.2.3.gz), в пререлизе — ветка и коммит (citrus-linux-arm64-main-1a2b3c4.gz). Для Windows это .zip, для Linux есть ещё .deb, .rpm и .pkg.tar.zst.',
-			headers: ['Канал', 'Откуда', 'Что это'],
-			channels: [
-				['release', 'Последний тег vX.Y.Z', 'Стабильные версии.'],
-				['Prerelease-main', 'Ветка main', 'Сборка с каждого слияния в main.'],
-			],
-			arch: 'Файл amd64 собран под x86-64-v3 (Intel Haswell, AMD Excavator и новее); для старых берите amd64-compatible (v1) или amd64-v2. Есть также arm64, armv5–v7, 386, mips, riscv64, loong64, s390x и другие.',
-			button: 'Все релизы',
-			docs: 'Как запустить',
-		},
-		mikan: {
-			title: 'Citrus и Mikan',
-			text: 'Mikan — свободная VPN-панель. Её ноды встраивают ядро как библиотеку и считают трафик по каждому соединению каждого пользователя; сейчас это mihomo, Citrus станет следующим. Ядро живёт в отдельном репозитории, чтобы его можно было использовать и без панели: как обычный клиент или сервер в стиле mihomo.',
-			site: 'Сайт Mikan',
-			code: 'Mikan на GitHub',
 		},
 		news: {
 			title: 'Новости',
@@ -163,10 +131,10 @@ export const strings = {
 		},
 		footer: {
 			label: 'Ссылки проекта',
-			license: 'Citrus: свободная программа под GNU GPL v3, форк MetaCubeX/mihomo.',
+			license: 'Citrus\u00a0— свободная программа под GNU GPL v3, форк MetaCubeX/mihomo.',
 			releases: 'Релизы',
 			issues: 'Сообщить о проблеме',
-			mikan: 'Mikan',
+			mikan: 'mikan',
 		},
 		newsPage: {
 			title: 'Новости',
@@ -178,123 +146,88 @@ export const strings = {
 	},
 	en: {
 		hero: {
-			title: 'The network core of Mikan',
-			lead: 'Citrus is the core of the Mikan VPN service, a fork of mihomo. It speaks Xray, post-quantum REALITY, XHTTP and ECH included; keeps per-user traffic, limits and events; builds cascades and exports metrics. Same configuration as mihomo. GPL-3.0.',
-			note: 'One binary for Linux, Windows, macOS, FreeBSD and Android.',
+			title: 'The core that knows every user',
+			lead: 'Citrus is the core of mikan, our fork of mihomo. We taught it to serve many people at once: it counts everyone’s traffic, enforces their limits itself and welcomes both Clash and Xray apps. The config is the same as mihomo’s, so yours will most likely work as it is.',
+			note: 'This starts the core with the config.yaml in that folder.',
 			primary: 'Get started',
 			secondary: 'Download',
 			art: 'A lime, the Citrus mascot',
 		},
-		features: {
-			title: 'What it does',
-			items: [
-				{
-					title: 'Inbound',
-					text: 'HTTP, HTTPS, SOCKS, mixed, redirect and TPROXY. Plus server listeners for VLESS, Trojan, Hysteria2, TUIC, AnyTLS and more.',
-				},
-				{
-					title: 'Outbound protocols',
-					text: 'VLESS with REALITY, Trojan, Shadowsocks, Hysteria2, TUIC, AnyTLS, TrustTunnel, Snell, WireGuard and more.',
-				},
-				{
-					title: 'TUN',
-					text: 'All system traffic through the core, with a configurable network stack.',
-				},
-				{
-					title: 'DNS',
-					text: 'DNS over HTTPS, TLS and QUIC, fake IP and routing rules for DNS queries.',
-				},
-				{
-					title: 'Rules',
-					text: 'Routing by domain, IP range, geodata, process and logical combinations of rules.',
-				},
-				{
-					title: 'Providers and groups',
-					text: 'Remote proxy and rule providers, health checks, fallback and load balancing.',
-				},
-				{
-					title: 'Controller API',
-					text: 'HTTP and WebSocket APIs compatible with mihomo clients and dashboards such as MetaCubeXD.',
-				},
-			],
-		},
 		why: {
-			title: 'Why a core of its own',
-			lead: 'Mikan is a VPN service: on its nodes the core runs as a server for many users at once. mihomo was written as a client, and much of what a node needs is not there. Citrus puts it into the core itself.',
+			title: 'What Citrus adds to mihomo',
+			lead: 'mihomo was written as a client: one device, one person. On a mikan node the core is a server for many people at once, and it needs to know each of them. Here is what Citrus brings for that.',
 			items: [
 				{
-					title: 'Xray compatibility',
-					text: 'Post-quantum REALITY (X25519MLKEM768 and ML-DSA-65) on the client and the server, XHTTP with Xray’s behaviour and defaults, ECH keys and links in Xray’s formats. Automated tests check all of it against Xray v26.11.9.',
+					title: 'Knows every user',
+					text: 'Each person’s traffic and addresses are counted inside the core. It tells you about what matters, such as a used-up quota, on its own, and Prometheus metrics show how things are going.',
+					path: 'start/user-stats/',
 				},
 				{
-					title: 'Users are part of the core',
-					text: 'Per-user traffic and online addresses, limits on speed, connections, addresses, quota and expiry, and inbound users changed without a restart. Through REST, the Go API and the /events stream.',
+					title: 'Enforces limits itself',
+					text: 'Speed, connections, addresses, quota and term are limited on the server, and no client config gets around them. When the term ends, you can leave a narrow way in, so the person can renew without a rush.',
+					path: 'start/user-limits/',
 				},
 				{
-					title: 'A hardened server',
-					text: 'A security review, a code review and a static audit: a controller without a secret stays off the network, pre-authentication state is bounded, every request is authenticated, updates are checked against checksums.txt, CI is pinned by digest.',
+					title: 'Changes users on the fly',
+					text: 'A new user connects right away, and a removed one loses their connections at once. The listener keeps running, and nobody else notices.',
+					path: 'start/inbound-users/',
 				},
 				{
-					title: 'Cascades',
-					text: 'A type: chain group builds an entry → exit chain from proxies and groups, and its health check names the hop that broke.',
+					title: 'Speaks Xray',
+					text: 'Post-quantum REALITY, XHTTP, ECH and fallbacks work the way Xray apps expect them to. Automated tests run real Xray, mihomo and sing-box clients against a Citrus server.',
+					path: 'compatibility/',
 				},
 				{
-					title: 'Observability',
-					text: 'Prometheus /metrics, /healthz and /readyz probes, events for rejected authentication and JSON logs for Loki and ELK.',
+					title: 'Finds a way through',
+					text: 'A cascade carries traffic through several servers and shows which hop broke. Outbound desync and ClientHello fragmentation help get through networks with DPI.',
+					path: 'start/chains/',
 				},
 				{
-					title: 'Less to carry',
-					text: 'VMess, SSR, Hysteria v1, TUIC v4, Shadowsocks stream ciphers, v2ray-plugin and mKCP are gone: about 20 thousand lines the service does not need.',
+					title: 'Closed by default',
+					text: 'The controller opens no port without a key, and an update installs only builds that carry the release signature. Servers get a profile without root, and the code has been through a security review and two audits.',
+					path: 'security/',
 				},
 			],
 		},
-		compare: {
-			title: 'Citrus and mihomo',
-			lead: 'The configuration format and the controller API are shared with mihomo, and mihomo clients connect to a Citrus server. The table lists only what has already landed in Citrus.',
-			headers: ['', 'Citrus', 'mihomo'],
-			rows: [
-				['Post-quantum REALITY', 'X25519MLKEM768 by default, ML-DSA-65, server-side require-x25519mlkem768 and mldsa65-seed', 'X25519MLKEM768 only behind a flag, no ML-DSA-65'],
-				['User stats', 'Traffic and online IPs per inbound and user, query with reset', 'Global totals only'],
-				['User limits', 'Speed, connections, addresses, quota, expiry', 'None'],
-				['Inbound users', 'Changed through REST, the listener stays up', 'Only by reloading the config'],
-				['Events and metrics', '/events (WebSocket, SSE, NDJSON), /metrics, /healthz, /readyz', 'None'],
-				['Cascades', 'A type: chain group with a check of every hop', 'dialer-proxy only'],
-				['Controller on a network address', 'Only with a secret', 'Starts without one'],
-				['Self-update', 'The package is checked against the release’s checksums.txt', 'No check'],
-				['Legacy protocols', 'Removed', 'Present'],
+		same: {
+			title: 'Everything you know from mihomo is still here',
+			text: 'The same config format, the same rules, DNS, TUN, providers and groups. Dashboards such as MetaCubeXD connect to the controller as before, and mihomo apps connect to a Citrus server. Only legacy protocols with long-standing replacements are gone, and a few defaults got stricter.',
+			more: 'What to change when moving',
+		},
+		mikan: {
+			title: 'Made together with mikan',
+			text: 'We build Citrus and the mikan panel as one piece of work. Everything the panel needs, from traffic accounting to changing users, is built into the core itself rather than wrapped around it. mikan nodes embed Citrus as a library, and the Mikan app for Android runs it on the phone. The core still has its own releases, and without the panel it works as an ordinary client or server.',
+			site: 'mikan website',
+			code: 'mikan on GitHub',
+			art: 'A mandarin, the mikan mascot',
+		},
+		download: {
+			title: 'Download',
+			lead: 'Citrus is a single file with no dependencies. Take the build for your system from the GitHub releases. Linux also gets .deb, .rpm and .pkg.tar.zst packages with a systemd service.',
+			headers: ['System', 'File'],
+			files: [
+				['Linux, x86-64', 'citrus-linux-amd64-<version>.gz'],
+				['Linux, ARM', 'citrus-linux-arm64-<version>.gz'],
+				['Windows', 'citrus-windows-amd64-<version>.zip'],
+				['macOS, Apple Silicon', 'citrus-darwin-arm64-<version>.gz'],
+				['macOS, Intel', 'citrus-darwin-amd64-<version>.gz'],
+				['Android', 'citrus-android-arm64-v8-<version>.gz'],
+				['FreeBSD', 'citrus-freebsd-amd64-<version>.gz'],
 			],
-			more: 'More on compatibility',
+			arch: 'The amd64 file targets x86-64-v3 processors: Intel Haswell, AMD Excavator and newer. Older ones have amd64-compatible and amd64-v2, and there are builds for armv5–v7, 386, mips, riscv64, loong64, s390x and more.',
+			button: 'All releases',
+			docs: 'How to run it',
 		},
 		quick: {
 			title: 'Documentation',
 			items: [
-				{ title: 'Getting started', text: 'Download, add a config, run.', path: 'start/getting-started/' },
-				{ title: 'Migrating from mihomo', text: 'What to change and what to expect.', path: 'migration/' },
-				{ title: 'Compatibility', text: 'mihomo and Xray clients with a Citrus server.', path: 'compatibility/' },
-				{ title: 'Roadmap', text: 'What is done and what is next.', path: 'roadmap/' },
-				{ title: 'Changelog', text: 'Every merged pull request, by area.', path: 'changelog/' },
-				{ title: 'Security', text: 'How to report a vulnerability.', path: 'security/' },
+				{ title: 'Getting started', text: 'From download to the first run.', path: 'start/getting-started/' },
+				{ title: 'Migrating from mihomo', text: 'What to change in your config and what got stricter.', path: 'migration/' },
+				{ title: 'Compatibility', text: 'Which apps connect to Citrus and how we check it.', path: 'compatibility/' },
+				{ title: 'Roadmap', text: 'What is done and what we are working on now.', path: 'roadmap/' },
+				{ title: 'Changelog', text: 'Every change, with a link to its pull request.', path: 'changelog/' },
+				{ title: 'Security', text: 'How to report a vulnerability and what is already protected.', path: 'security/' },
 			],
-		},
-		download: {
-			title: 'Download',
-			lead: 'Builds are published as GitHub releases. Files are named',
-			naming: 'citrus-<os>-<arch>-<version>',
-			naming2: ': in a release the version is the tag (citrus-linux-arm64-v1.2.3.gz), in a prerelease the branch and commit (citrus-linux-arm64-main-1a2b3c4.gz). Windows builds are .zip; Linux also gets .deb, .rpm and .pkg.tar.zst.',
-			headers: ['Channel', 'Built from', 'What it is'],
-			channels: [
-				['release', 'The latest vX.Y.Z tag', 'Stable versions.'],
-				['Prerelease-main', 'The main branch', 'A build of every merge into main.'],
-			],
-			arch: 'The amd64 file targets x86-64-v3 (Intel Haswell, AMD Excavator and newer); for older ones take amd64-compatible (v1) or amd64-v2. There are also arm64, armv5–v7, 386, mips, riscv64, loong64, s390x and more.',
-			button: 'All releases',
-			docs: 'How to run it',
-		},
-		mikan: {
-			title: 'Citrus and Mikan',
-			text: 'Mikan is a free VPN panel. Its nodes embed the core as a library and count traffic per user on every connection; today that is mihomo, and Citrus is next. The core lives in its own repository so it can be used without the panel too: as a regular mihomo-style client or server.',
-			site: 'Mikan website',
-			code: 'Mikan on GitHub',
 		},
 		news: {
 			title: 'News',
@@ -314,7 +247,7 @@ export const strings = {
 			license: 'Citrus is free software under the GNU GPL v3, a fork of MetaCubeX/mihomo.',
 			releases: 'Releases',
 			issues: 'Report a problem',
-			mikan: 'Mikan',
+			mikan: 'mikan',
 		},
 		newsPage: {
 			title: 'News',

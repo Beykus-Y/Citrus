@@ -1,20 +1,17 @@
 ---
 title: Getting started
-description: Download Citrus, add a config and run the core.
+description: Which file to download, where the config goes and how to run Citrus by hand or as a service.
 ---
 
 import { Steps } from '@astrojs/starlight/components';
 
+Everything for the first run: which file to download, where the config goes and how to start the core by hand or as a service.
+
 ## Download
 
-Builds are published as [GitHub releases](https://github.com/getmikan/Citrus/releases). Files are named `citrus-<os>-<arch>-<version>`:
+Builds are published as [GitHub releases](https://github.com/getmikan/Citrus/releases), with the [latest release](https://github.com/getmikan/Citrus/releases/latest) on top. A file is named `citrus-<os>-<arch>-<version>`, for example `citrus-linux-arm64-v1.0.0-beta.4.gz`.
 
-| Channel | Tag | What it is |
-| --- | --- | --- |
-| release | `vX.Y.Z` ([latest](https://github.com/getmikan/Citrus/releases/latest)) | Stable versions. |
-| Prerelease-main | [`Prerelease-main`](https://github.com/getmikan/Citrus/releases/tag/Prerelease-main) | A build of the `main` branch. |
-
-Prereleases carry the branch and commit instead of a version, for example `citrus-linux-arm64-main-1a2b3c4.gz`. The `dev` branch is tested but not packaged; to try it, [build from source](#build-from-source).
+Changes on the `dev` branch go into the next release. To try them sooner, [build from source](#build-from-source).
 
 - **Linux, macOS, FreeBSD:** a `.gz` with one binary. Linux also gets `.deb`, `.rpm` and `.pkg.tar.zst`.
 - **Windows:** a `.zip` with `citrus-windows-<arch>.exe`.
@@ -62,7 +59,7 @@ rules:
   - MATCH,DIRECT
 ```
 
-Add proxies, groups and rules from the [configuration reference](/Citrus/en/start/configuration/). A mihomo config usually works as is; what may need changes is collected on [Migrating from mihomo](/Citrus/en/migration/).
+Add proxies, groups and rules from the [configuration reference](/Citrus/en/start/configuration/). A mihomo config usually works as it is, and what in it may need changes is collected on [Migrating from mihomo](/Citrus/en/migration/).
 
 ## Run
 
@@ -76,7 +73,7 @@ citrus -d ~/.config/citrus
 | `-f <file>` | A specific config file. |
 | `-t` | Test the config and exit. |
 | `-v` | Print the version. |
-| `-secret-file <file>` | Read the controller `secret` override from a file (`CLASH_OVERRIDE_SECRET_FILE`); unlike `-secret`, it does not show in the process list. |
+| `-secret-file <file>` | Read the controller `secret` override from a file (`CLASH_OVERRIDE_SECRET_FILE`). Unlike `-secret`, it does not show in the process list. |
 | `-age-secret-key-file <file>` | Read the age key that decrypts the config from a file (`CLASH_AGE_SECRET_KEY_FILE`). `citrus age decrypt` and `citrus age convert` take the key as `@file` too. |
 
 Test a config before a restart:
@@ -101,7 +98,7 @@ For server inbounds, use the separate [non-root server profile](/Citrus/en/start
 
 ## Dashboard
 
-Turn on the controller API in the config (`external-controller: 127.0.0.1:9090` and a `secret`) and connect a compatible dashboard such as [MetaCubeXD](https://github.com/MetaCubeX/metacubexd). A controller without a secret refuses browser requests from other sites and does not start on a network address, see [Controller security](/Citrus/en/start/controller/).
+To watch connections and switch proxies in a browser, turn on the controller API (`external-controller: 127.0.0.1:9090` and a `secret`) and connect a compatible dashboard such as [MetaCubeXD](https://github.com/MetaCubeX/metacubexd). The `secret` is needed even on `127.0.0.1`: without it the controller does not start. More in [Controller security](/Citrus/en/start/controller/).
 
 ## Build from source
 

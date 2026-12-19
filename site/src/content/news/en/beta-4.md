@@ -1,10 +1,10 @@
 ---
-title: Fourth beta — one QUIC server per port range, ClientHello splitting, server-names and public-dest
-description: v1.0.0-beta.4 — QUIC inbounds on a port range, fragment-opts on VLESS, Trojan and AnyTLS, server-names for the certificate, public-dest in REALITY, ALPN h2 together with a fallback, utls on v1.9.0-alpha.1.
+title: "The fourth beta: port ranges without the memory bill, and a node that keeps its domain to itself"
+description: A QUIC inbound on a thousand ports now takes 5–8 MiB instead of 100–140. The node shows its certificate only to its own names, clients can split the ClientHello, and REALITY's dest can be held to the internet.
 date: 2026-12-05
 ---
 
-The fourth beta release, [`v1.0.0-beta.4`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.4), is out. The full list of changes is in the [changelog](/Citrus/en/changelog/).
+The fourth beta release, [`v1.0.0-beta.4`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.4), is out. It is for those who run nodes: QUIC port ranges no longer eat memory, and a node does not give its domain away to scanners. The full list of changes is in the [changelog](/Citrus/en/changelog/).
 
 ## QUIC on a port range ([#200](https://github.com/getmikan/Citrus/pull/200))
 

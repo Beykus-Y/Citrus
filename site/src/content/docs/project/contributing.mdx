@@ -1,16 +1,18 @@
 ---
 title: Как участвовать
-description: Ветки, pull request'ы, тесты и синхронизация с mihomo.
+description: Как устроены ветки, что нужно для pull request'а и как не мешать синхронизации с mihomo.
 ---
+
+Мы рады исправлениям, тестам и новым возможностям. Здесь о том, как устроены ветки и что нужно, чтобы pull request приняли без лишних кругов.
 
 ## Ветки
 
 | Ветка | Что туда попадает |
 | --- | --- |
 | `dev` | Все pull request'ы. Тестируется на каждый push, в пакеты не собирается. |
-| `main` | Только слияния из `dev`, их делают мейнтейнеры. Собирается в `Prerelease-main` и релизы. |
+| `main` | Только слияния из `dev`, их делают мейнтейнеры. Из неё собираются релизы. |
 
-**Открывайте pull request в `dev`.** PR в `main` попросят перенацелить. Обе ветки защищены: прямые и force-push'и запрещены.
+**Открывайте pull request в `dev`.** PR в `main` попросят перенацелить. Обе ветки защищены, прямые push и force-push в них запрещены.
 
 ## Pull request
 
@@ -29,17 +31,17 @@ description: Ветки, pull request'ы, тесты и синхронизаци
 
 ## Upstream
 
-Citrus следует ветке `Alpha` в mihomo. Синхронизации приходят отдельными PR в `dev`, поэтому не переформатируйте файлы upstream без нужды: каждая следующая синхронизация превратится в конфликт.
+Citrus следует ветке `Alpha` в mihomo. Синхронизации приходят отдельными PR в `dev`, поэтому не переформатируйте файлы upstream без нужды: иначе каждая следующая синхронизация превратится в конфликт.
 
-Путь Go-модуля остаётся `github.com/metacubex/mihomo`: Mikan подключает Citrus через `replace` и зависит от этого пути.
+Путь Go-модуля остаётся `github.com/metacubex/mihomo`. Панель mikan подключает Citrus через `replace` и зависит от этого пути.
 
 ## Протоколы
 
-Citrus убрал устаревшие протоколы, в том числе VMess. Новую работу над протоколами и транспортами направляйте на VLESS, Trojan, Hysteria2, TUIC v5, AnyTLS, TrustTunnel и другие протоколы, которые использует Mikan. Перед крупной задачей спросите в [issue](https://github.com/getmikan/Citrus/issues).
+Citrus убрал устаревшие протоколы, в том числе VMess, см. [Удалённые протоколы](/Citrus/compatibility/#удалённые-протоколы). Новую работу над протоколами и транспортами направляйте на VLESS, Trojan, Hysteria2, TUIC v5, AnyTLS, TrustTunnel и другие протоколы, которые нужны mikan. Перед крупной задачей спросите в [issue](https://github.com/getmikan/Citrus/issues), чтобы не делать работу дважды.
 
 ## Уязвимости
 
-Не открывайте публичные issue об уязвимостях. Сообщайте приватно через [GitHub Security Advisories](https://github.com/getmikan/Citrus/security/advisories/new).
+Не открывайте публичные issue об уязвимостях. Сообщайте приватно через [GitHub Security Advisories](https://github.com/getmikan/Citrus/security/advisories/new), подробнее на странице [Безопасность](/Citrus/security/#как-сообщить-об-уязвимости).
 
 ## Лицензия
 

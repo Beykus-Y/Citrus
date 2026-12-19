@@ -1,12 +1,12 @@
 ---
-title: Пост-квантовый REALITY, быстрый XHTTP через CDN и чистка протоколов
-description: В dev влиты пост-квантовый REALITY на клиенте и сервере, ускорение packet-up через CDN, удаление устаревших протоколов, хук отклонённой авторизации и исправление гонок.
+title: "Постквантовый REALITY: Citrus снова подключается к свежим серверам Xray"
+description: Свежие серверы Xray не пускали клиентов без постквантового обмена ключами. Теперь Citrus умеет его и на клиенте, и на сервере. Ещё XHTTP через CDN стал быстрее, а устаревшие протоколы удалены.
 date: 2026-10-12
 ---
 
 Всё ниже уже влито в ветку `dev`, но ещё не вышло ни в релиз, ни в пререлиз. `dev` больше не собирается в `Prerelease-dev`: попробовать изменения сейчас можно, только [собрав ядро из исходников](/Citrus/start/getting-started/#собрать-из-исходников) ветки `dev`.
 
-## Пост-квантовый REALITY ([#8](https://github.com/getmikan/Citrus/pull/8), [#10](https://github.com/getmikan/Citrus/pull/10))
+## Постквантовый REALITY ([#8](https://github.com/getmikan/Citrus/pull/8), [#10](https://github.com/getmikan/Citrus/pull/10))
 
 Начиная с Xray 26.9.8 сервер REALITY молча отбрасывает ClientHello без key share X25519MLKEM768 перед X25519. Поэтому прежний Citrus не мог подключиться к актуальным серверам Xray.
 
