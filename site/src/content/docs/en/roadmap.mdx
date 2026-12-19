@@ -1,70 +1,96 @@
 ---
 title: Roadmap
-description: What is done in Citrus and its forks, what is in progress, what comes next and what needs a decision.
+description: What is done in Citrus, what we are working on now, what comes next and what needs a decision.
 ---
 
-The roadmap covers every getmikan repository: the [Citrus](https://github.com/getmikan/Citrus) core and the [utls](https://github.com/getmikan/utls), [tls](https://github.com/getmikan/tls), [http](https://github.com/getmikan/http), [smux](https://github.com/getmikan/smux) and [restls-client-go](https://github.com/getmikan/restls-client-go) forks. Moving the [Mikan](https://github.com/Miroshka000/mikan) panel to Citrus depends on the core, so it is here too. This is a plan, not a schedule.
+This page shows where Citrus is heading: what is done, what we are working on now and what comes next. It is a plan, not a schedule.
+
+The roadmap covers the [Citrus](https://github.com/getmikan/Citrus) core and its [utls](https://github.com/getmikan/utls), [tls](https://github.com/getmikan/tls), [http](https://github.com/getmikan/http), [smux](https://github.com/getmikan/smux) and [restls-client-go](https://github.com/getmikan/restls-client-go) forks. It also covers the parts of the [mikan](https://github.com/Miroshka000/mikan) panel and its apps that depend on the core.
 
 ## Done
 
-The details, with a link to every PR, are in the [changelog](/Citrus/en/changelog/).
+Four beta releases are out, all built from `dev`: [`v1.0.0-beta.1`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.1), [`v1.0.0-beta.2`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.2), [`v1.0.0-beta.3`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.3) and [`v1.0.0-beta.4`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.4). The [news about the fourth beta](/Citrus/en/news/beta-4/) tells about the latest one. Below is a short version by topic; the full one, with a link to every PR, is in the [changelog](/Citrus/en/changelog/).
 
-- **Releases.** The beta releases [`v1.0.0-beta.1`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.1), [`v1.0.0-beta.2`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.2), [`v1.0.0-beta.3`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.3) and [`v1.0.0-beta.4`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.4), built from `dev`; see [the fourth beta's news post](/Citrus/en/news/beta-4/).
-- **Xray compatibility.** Post-quantum REALITY on the client and the server (X25519MLKEM768, ML-DSA-65), XHTTP with Xray's behaviour, ECH keys and links in Xray's formats. Automated tests against Xray v26.11.9 in CI.
-- **Users in the core.** Multi-user Shadowsocks 2022, traffic and online-address stats, limits on speed, connections, addresses, quota and expiry, inbound users changed without a restart, `PUT /rules`.
+### Users and limits
+
+- **Users in the core.** Multi-user Shadowsocks 2022, traffic and online-address stats, limits on speed, connections, addresses, quota and expiry. Inbound users can change without a restart, and so can the rules (`PUT /rules`).
+- **Speed groups.** `speed-group` shares one speed among several users, and the Go API has `SetLimits` and `OnLeave` ([#151](https://github.com/getmikan/Citrus/pull/151)). See [User limits](/Citrus/en/start/user-limits/).
+- **Access after a subscription ends.** The scenario is built from `IN-USER`, a limit without `expire-at` and a rule-provider, and a test covers it ([#189](https://github.com/getmikan/Citrus/pull/189)). In the mikan panel it is the "Payment access after expiry" setting: for a limited time it lets expired subscribers reach Telegram, payment sites and the subscription page. See [Access after a subscription ends](/Citrus/en/start/grace-access/).
 - **Events and observability.** `GET /events` (WebSocket, SSE, NDJSON), Prometheus `/metrics`, `/healthz` and `/readyz` probes, rejected-authentication events, JSON logs.
-- **Cascades.** `type: chain` groups with a check of every hop.
-- **Networking and DNS.** Listeners on a unix socket, DNSCrypt v2, a BitTorrent sniffer and the `PROTOCOL` rule, `trusted-proxy-header` from trusted proxies.
-- **Cleanup.** VMess, SSR, Hysteria v1, TUIC v4, Shadowsocks stream ciphers, v2ray-plugin and mKCP removed.
-- **Hardening.** A security review, a code review and a static audit, all closed with fixes, including the remaining findings on server handshakes, fallback, 0-RTT replay and the utls and ResTLS forks ([#140](https://github.com/getmikan/Citrus/pull/140)–[#142](https://github.com/getmikan/Citrus/pull/142), [#148](https://github.com/getmikan/Citrus/pull/148)); TLS 1.2 minimum; self-update checked against `checksums.txt`; CI pinned by digest. See [Security](/Citrus/en/security/).
-- **Performance.** Upload: write batching, up to +50% on REALITY, Trojan and SS2022 ([#119](https://github.com/getmikan/Citrus/pull/119)). Download: 64 KiB reads and TLS records sent to the socket together, with 32 streams REALITY 2802 → 4235 MB/s, Trojan 2737 → 3936, SS2022 3895 → 4392 ([#124](https://github.com/getmikan/Citrus/pull/124)). Latency under load: an echo next to eight downloads 55–63 → 20 ms ([#131](https://github.com/getmikan/Citrus/pull/131)). Idle tunnel memory: Trojan −36%, AnyTLS −18%, REALITY −12% ([#129](https://github.com/getmikan/Citrus/pull/129)). QUIC: the gap to sing-box on new streams 10–12% → 4–6% ([#125](https://github.com/getmikan/Citrus/pull/125)); fewer allocations per new connection ([#118](https://github.com/getmikan/Citrus/pull/118)). Earlier: XHTTP over h2 uses half the CPU per gigabyte, an idle connection takes 30 KB less memory.
-- **AnyTLS.** A rework ([#130](https://github.com/getmikan/Citrus/pull/130)): with 32 streams download is twice as fast, upload +23%, ahead of sing-box; the client race is gone.
-- **For servers and panels.** PROXY protocol v1 and v2 on the TCP inbounds for front ends such as an SNI router ([#136](https://github.com/getmikan/Citrus/pull/136)); non-root systemd and Docker profiles ([#144](https://github.com/getmikan/Citrus/pull/144)); one-time tickets for controller WebSockets instead of the secret in the URL ([#143](https://github.com/getmikan/Citrus/pull/143)); the User-Agent `clash.meta/<version> citrus/<version>` ([#146](https://github.com/getmikan/Citrus/pull/146)) and a `core` field in `GET /version` ([#147](https://github.com/getmikan/Citrus/pull/147)), so panels and apps tell Citrus from mihomo.
-- **Comparison and measurements.** A comparison of four servers, Xray, sing-box, mihomo and Citrus, on eight protocols ([#126](https://github.com/getmikan/Citrus/pull/126)); a nightly performance check in CI against mihomo ([#127](https://github.com/getmikan/Citrus/pull/127)).
-- **Client compatibility.** Automated tests: mihomo v1.19.31 and v1.19.32 clients against a Citrus server on every protocol, see [Compatibility](/Citrus/en/compatibility/).
-- **Go 1.26.** The minimum Go version is 1.26, so `golang.org/x/net`, `x/crypto` and `x/text` are on current releases with their security fixes. The separate builds on old Go versions (`-go120` to `-go125`) are gone; see [Migrating from mihomo](/Citrus/en/migration/#platforms-and-builds).
-- **Forks.** utls `v1.8.8-citrus.1`–`.3`, tls `v0.1.8-citrus.1`, http `v0.1.8-citrus.1`–`.2`; utls and tls have `dev` commits after these tags (download, memory). The new smux fork stops a caller's buffer from being sent after an error, and the restls-client-go fork fixes its record-counter races; neither has a tag yet.
-- **Desync outbound.** `type: desync` is a DIRECT connection for networks with DPI filtering: it changes how the first TLS ClientHello or QUIC Initial is sent, not what the server receives. Splits and reordering, out-of-band data, fakes with an automatic TTL, waiting for the send to be acknowledged, ClientHello and QUIC decoys; what the OS cannot do, the core reports instead of skipping it silently. Built on the [desync](https://github.com/Nemu-x/desync) library v0.2, it works on Windows, Linux, macOS and Android ([#163](https://github.com/getmikan/Citrus/pull/163), [#172](https://github.com/getmikan/Citrus/pull/172), [#180](https://github.com/getmikan/Citrus/pull/180)); see [Desync outbound](/Citrus/en/start/desync/).
-- **Fallbacks as in Xray.** VLESS and Trojan hand streams that are not theirs to a fallback by SNI, ALPN and path ([#159](https://github.com/getmikan/Citrus/pull/159)), with a `fallback-page` for ws, grpc and xhttp ([#153](https://github.com/getmikan/Citrus/pull/153)); see [VLESS and Trojan fallbacks](/Citrus/en/start/fallbacks/). XHTTP over HTTP/3 on the VLESS inbound ([#160](https://github.com/getmikan/Citrus/pull/160)).
-- **The server stays out of places it should not reach.** `egress-guard` keeps inbound users off private, local and special addresses, cloud metadata included ([#162](https://github.com/getmikan/Citrus/pull/162)); see [Server without root](/Citrus/en/start/server-profile/). Root certificates: `tls.ca-roots` picks the source, and CAs used for state TLS interception are denied by default ([#161](https://github.com/getmikan/Citrus/pull/161)); see [Security](/Citrus/en/security/#root-certificates).
-- **Speed groups.** `speed-group` shares one speed limit between several users, with `SetLimits` and `OnLeave` in the Go API ([#151](https://github.com/getmikan/Citrus/pull/151)); see [User limits](/Citrus/en/start/user-limits/).
-- **A second audit of the whole core.** Networking and DNS, adapters, inbounds, TUN and the dialer, transports, rules and the tunnel, updates and the controller; every finding is closed with a fix ([#166](https://github.com/getmikan/Citrus/pull/166)–[#171](https://github.com/getmikan/Citrus/pull/171), [#176](https://github.com/getmikan/Citrus/pull/176)–[#178](https://github.com/getmikan/Citrus/pull/178)). Among them: self-update replaces the core atomically and rolls back on failure, Mux.Cool sessions are isolated, and a failed inbound reload is rolled back. On Windows the core reports when Forwarding or WeakHostSend is on for the TUN egress interface ([#157](https://github.com/getmikan/Citrus/pull/157)).
-- **More automated tests.** sing-box client and server against Citrus ([#158](https://github.com/getmikan/Citrus/pull/158)), the whole inbound test suite under the race detector ([#150](https://github.com/getmikan/Citrus/pull/150)).
-- **Sync from mihomo.** A manual merge of 17 mihomo commits ([#182](https://github.com/getmikan/Citrus/pull/182)): Snell v6, TUN `dns-mode`, the rewritten Sudoku transport with the Citrus limits, SOCKS and HTTP CONNECT fixes. After review the Snell v6 `unsafe-raw` mode is rejected (it never uses the PSK), and on Linux without `auto-route` DNS still goes into the tunnel. The sync script no longer gives a false branding warning ([#184](https://github.com/getmikan/Citrus/pull/184)).
-- **A sing-mux sub-stream limit.** One sing-mux connection holds at most 1024 sub-streams, `mux-option: { max-streams: N }` changes it; no sing-mux fork ([#187](https://github.com/getmikan/Citrus/pull/187)).
-- **MikanApp on Citrus.** The app is built with the Citrus core; its About screen names the core after the core itself — Citrus or Mihomo.
-- **The mikan panel on Citrus.** The panel's `go.mod` replaces the core with Citrus, and utls, tls, http, smux and restls-client-go with the getmikan forks; VMess is gone from the panel.
-- **Documentation.** The site in two languages: getting started, configuration, controller, users, limits, metrics, events, chains, fallbacks, desync, the server profile, migrating from mihomo.
+
+### Compatibility
+
+- **With Xray.** Post-quantum REALITY on client and server (X25519MLKEM768, ML-DSA-65), XHTTP that behaves like Xray, ECH keys and links in Xray formats. Fallbacks as in Xray: VLESS and Trojan hand foreign streams to a fallback by SNI, ALPN and path ([#159](https://github.com/getmikan/Citrus/pull/159)), and ws, grpc and xhttp have `fallback-page` ([#153](https://github.com/getmikan/Citrus/pull/153)). See [Fallbacks](/Citrus/en/start/fallbacks/). XHTTP over HTTP/3 on the VLESS inbound ([#160](https://github.com/getmikan/Citrus/pull/160)).
+- **Automated tests with other clients.** mihomo v1.19.31 and v1.19.32, sing-box ([#158](https://github.com/getmikan/Citrus/pull/158)) and Xray v26.11.9 clients against Citrus in CI, and the whole inbound test suite under the race detector ([#150](https://github.com/getmikan/Citrus/pull/150)). See [Compatibility](/Citrus/en/compatibility/).
+- **In step with mihomo.** mihomo's changes are merged regularly, and the latest sync brought the core up to mihomo v1.19.35 ([#216](https://github.com/getmikan/Citrus/pull/216)). A weekly check opens the PR by itself and reports conflicts ([#212](https://github.com/getmikan/Citrus/pull/212)).
+- **Cascades.** `type: chain` groups that check every hop.
+- **New in networking and DNS.** Listeners on unix sockets, DNSCrypt v2, a BitTorrent sniffer and the `PROTOCOL` rule, `trusted-proxy-header` from trusted proxies.
+- **Cleanup.** VMess, SSR, Hysteria v1, TUIC v4, Shadowsocks stream ciphers, v2ray-plugin and mKCP are gone.
+
+### Networks with DPI
+
+- **The desync outbound.** `type: desync`, a DIRECT connection for networks with DPI filtering. It changes how the first TLS ClientHello or QUIC Initial leaves, not what the server receives: split and disorder, out-of-band, fake with automatic TTL, waiting for the send to be acknowledged, ClientHello and QUIC decoys. What the OS cannot do, the core does not skip silently but reports. Built on the [desync](https://github.com/Nemu-x/desync) library, it works on Windows, Linux, macOS and Android ([#163](https://github.com/getmikan/Citrus/pull/163), [#172](https://github.com/getmikan/Citrus/pull/172), [#180](https://github.com/getmikan/Citrus/pull/180)). See [Desync outbound](/Citrus/en/start/desync/).
+- **Splitting the ClientHello.** `fragment-opts` on VLESS, Trojan and AnyTLS, with the keys and meaning of ClashFest and SlothClash ([#204](https://github.com/getmikan/Citrus/pull/204)). See [Splitting the ClientHello](/Citrus/en/start/fragment/).
+
+### Security
+
+- **Reviews and audits.** A security review, a code review and a static audit were closed with fixes, including the findings on server handshakes, fallback, 0-RTT replays and the utls and ResTLS forks ([#140](https://github.com/getmikan/Citrus/pull/140)–[#142](https://github.com/getmikan/Citrus/pull/142), [#148](https://github.com/getmikan/Citrus/pull/148)). TLS 1.2 minimum, self-update checked against `checksums.txt`, CI pinned by hash. See [Security](/Citrus/en/security/).
+- **A second audit of the whole core.** Networking and DNS, adapters, inbounds, TUN and the dialer, transports, rules and the tunnel, updates and the controller. Every finding was closed with a fix ([#166](https://github.com/getmikan/Citrus/pull/166)–[#171](https://github.com/getmikan/Citrus/pull/171), [#176](https://github.com/getmikan/Citrus/pull/176)–[#178](https://github.com/getmikan/Citrus/pull/178)). Among them: self-update replaces the core atomically and rolls back on error, Mux.Cool sessions are isolated, and a failed inbound reload rolls back. On Windows the core reports when Forwarding or WeakHostSend is on for the TUN egress interface ([#157](https://github.com/getmikan/Citrus/pull/157)).
+- **The server stays out of places it should not reach.** `egress-guard` keeps inbound users away from private, local and service addresses, cloud metadata included ([#162](https://github.com/getmikan/Citrus/pull/162)). See [Running without root](/Citrus/en/start/server-profile/). `public-dest` makes REALITY dial only a public address of dest ([#206](https://github.com/getmikan/Citrus/pull/206)).
+- **Root certificates.** `tls.ca-roots` picks the source, and CAs for state TLS interception are denied by default ([#161](https://github.com/getmikan/Citrus/pull/161)). See [Security](/Citrus/en/security/#root-certificates).
+
+### Speed and memory
+
+- **Performance.** Each number is a before-and-after measurement of its PR:
+  - upload: batched writes, up to +50% on REALITY, Trojan and SS2022 ([#119](https://github.com/getmikan/Citrus/pull/119));
+  - download over 32 streams: REALITY 2802 → 4235 MB/s, Trojan 2737 → 3936, SS2022 3895 → 4392 ([#124](https://github.com/getmikan/Citrus/pull/124));
+  - ping next to eight downloads: 55–63 → 20 ms ([#131](https://github.com/getmikan/Citrus/pull/131));
+  - memory of an idle tunnel: Trojan −36%, AnyTLS −18%, REALITY −12% ([#129](https://github.com/getmikan/Citrus/pull/129));
+  - QUIC: the gap to sing-box on new streams 10–12% → 4–6% ([#125](https://github.com/getmikan/Citrus/pull/125)), fewer allocations per new connection ([#118](https://github.com/getmikan/Citrus/pull/118));
+  - XHTTP over h2 spends half the CPU per gigabyte, and an idle connection takes 30 KB less memory.
+- **AnyTLS.** After the rework ([#130](https://github.com/getmikan/Citrus/pull/130)) downloads over 32 streams are twice as fast and uploads 23% faster, ahead of sing-box. A race in the client is fixed.
+- **QUIC port ranges.** hysteria2, tuic, shadowquic and trusttunnel's HTTP/3 hold one QUIC server for the whole port range, and client port hopping no longer breaks the connection ([#200](https://github.com/getmikan/Citrus/pull/200)).
+- **The sing-mux substream limit.** One sing-mux connection holds at most 1024 substreams, and `mux-option: { max-streams: N }` changes the limit ([#187](https://github.com/getmikan/Citrus/pull/187)).
+- **Comparison and measurements.** A comparison of four servers, Xray, sing-box, mihomo and Citrus, on eight protocols ([#126](https://github.com/getmikan/Citrus/pull/126)). A nightly performance check in CI against mihomo ([#127](https://github.com/getmikan/Citrus/pull/127)).
+
+### For servers and panels
+
+- **Running and integration.** PROXY protocol v1 and v2 on TCP inbounds for front ends such as an SNI router ([#136](https://github.com/getmikan/Citrus/pull/136)). Rootless launch profiles for systemd and Docker ([#144](https://github.com/getmikan/Citrus/pull/144)). One-time tickets for the controller's WebSockets instead of the secret in the URL ([#143](https://github.com/getmikan/Citrus/pull/143)).
+- **Citrus can be recognised.** The User-Agent `clash.meta/<version> citrus/<version>` ([#146](https://github.com/getmikan/Citrus/pull/146)) and the `core` field in `GET /version` ([#147](https://github.com/getmikan/Citrus/pull/147)) let panels and apps tell Citrus from mihomo.
+- **Go 1.26.** The minimum Go version is now 1.26, so `golang.org/x/net`, `x/crypto` and `x/text` are on current releases with their security fixes. There are no separate builds on old Go versions (`-go120`–`-go125`) any more. See [Migrating from mihomo](/Citrus/en/migration/#platforms-and-builds).
+- **Forks.** utls `v1.8.8-citrus.1`–`.3`, tls `v0.1.8-citrus.1`, http `v0.1.8-citrus.1`–`.2`. utls and tls have commits in `dev` after these tags (download, memory, REALITY protection against a replayed ClientHello). The smux fork fixes sending the caller's buffer after an error, the restls-client-go fork fixes record counter races, and neither has tags yet.
+
+### The mikan ecosystem
+
+- **mikan nodes run on Citrus.** The panel's `go.mod` replaces the core with Citrus, and utls, tls, http, smux and restls-client-go with the getmikan forks. VMess is gone from the panel, the panel writes REALITY's `max-time-difference` in milliseconds, and sets `public-dest` only for a dest on the internet.
+- **The Mikan app on Citrus.** The Android app is built with the Citrus core. Its About screen names the core the way the core names itself: Citrus or Mihomo.
+- **A special mode for its own apps.** The panel recognises the Mikan and Kabosu apps and gives them a subscription for Citrus.
+- **Documentation.** A site in two languages: getting started, configuration, the controller, users, limits, metrics, events, chains, fallbacks, desync, ClientHello splitting, the server profile, migrating from mihomo.
 
 ## In progress
 
 - **The mikan panel on Citrus: what is left.**
-  - the move to `v1.0.0-beta.4`: lift the 1000-port cap on Hysteria2 ranges ([#200](https://github.com/getmikan/Citrus/pull/200)) and stop setting `public-dest` for a dest on the node itself ([#206](https://github.com/getmikan/Citrus/pull/206));
-  - PQ REALITY in the panel's inbounds (`mldsa65-seed`, `require-x25519mlkem768`) and `pqv=` in subscription links;
-  - REALITY's `max-time-difference` is now in milliseconds — check what the panel writes;
-  - the panel's e2e and slice tests on a Citrus image instead of mihomo v1.19.31.
-- **A live check.** A test node on Citrus and a phone checklist: connecting with every protocol in the subscription, network switches and airplane mode, speed, stats and limits in the panel.
-- **English docs on par with Russian.** The site pages exist in both languages; next are the comments in `docs/config.yaml`, which are still mostly in Chinese, as in mihomo.
+  - give clients the ML-DSA verification key for post-quantum REALITY (`pqv=` in subscription links); the panel already handles `require-x25519mlkem768`;
+  - move the panel's e2e and slice tests to the Citrus image instead of mihomo v1.19.31.
+- **A live check.** A test node on Citrus and a phone checklist: connecting with every protocol from the subscription, switching networks and airplane mode, speed, stats and limits in the panel.
+- **English documentation on a par with Russian.** The site pages are in both languages already. Next come the comments in `docs/config.yaml`: many of them are still in Chinese, as in mihomo.
 
 ## Next
 
-- **Shadowsocks 2022 performance.** Every connection currently allocates two 64 KB buffers up front; in all, sing-shadowsocks allocates about 150 KiB per connection in advance. The plan is a sing-shadowsocks fork that takes buffers only while data flows.
-- **Release signing.** Sign `checksums.txt` in CI and verify the signature with a key built into Citrus on self-update.
-- **Verify downloaded dashboards and geodata.**
-- **Further hardening.** More reviews and audits as the code grows.
+- **Shadowsocks 2022 performance.** Every connection allocates two 64 KB buffers up front, and sing-shadowsocks preallocates about 150 KiB per connection in all. The plan is a sing-shadowsocks fork that takes buffers only while data is flowing.
+- **Release signing.** Sign `checksums.txt` in CI and check the signature with a key built into Citrus during self-update.
+- **Authenticity checks for downloaded dashboards and geodata.**
+- **Further hardening.** Reviews and audits go on as the code grows.
 
 ## For the mikan panel and apps
 
-Tasks from the mikan development plan that depend on the core. The number in brackets is the task's number in that plan.
+Items of the [mikan roadmap](https://github.com/users/Miroshka000/projects/2) that depend on the core.
 
-- **Paid access after a subscription ends (13).** An expired user gets a limited connection instead of a stub: only Telegram, payment pages and the subscription page, with a small traffic and speed limit. The node must cut everything else, not rules in the client. The core side is done ([#189](https://github.com/getmikan/Citrus/pull/189)): the scenario is built from `IN-USER`, a limit without `expire-at` and a rule-provider, with a test, see [Access after a subscription ends](/Citrus/en/start/grace-access/). What is left is the panel: switching a user with four API calls and writing the same into the node config.
-- **A special mode for MikanApp and Kabosu (E2).** The panel recognises its own apps by `citrus/<version>` in the User-Agent and gives them everything Citrus can do: PQ REALITY, protocols mihomo lacks, desync.
-- **Desync in MikanApp.** A Desync-only profile, automatic strategy selection per service and desync on top of a subscription already work in the app MikanApp was forked from; bring them over.
-- **Citrus for app developers (E4).** Ready builds for embedding: an Android AAR, an iOS xcframework, a desktop library; documentation and a "Powered by Citrus" mark.
-- **A Citrus page on the mikan site (19).** What the core can do and how it differs, with links to the measurements and the core comparison.
+- **Desync in the Mikan app.** A "Desync only" profile, automatic strategy choice per service and desync on top of a subscription already work in ClashFest, the app Mikan grew out of. They need to be carried over.
+- **[Citrus for app developers](https://github.com/Miroshka000/mikan/issues/305).** Ready builds for embedding: an Android AAR, an iOS xcframework, a desktop library. With them, documentation and a "Powered by Citrus" mark.
 
 ## Needs a decision
 
-- **A sing-quic fork.** Hysteria2 padding costs about 4% CPU per stream; fixing it needs a fork of sing-quic.
-- **The TUIC stream limit.** The TUIC server accepts at most 2048 streams per QUIC connection; a sing-box client, which does not wait for stream credit, gets errors past that.
-- **Release tags for the forks.** Citrus takes utls, tls, smux and restls-client-go by pseudo-versions of commits on their `dev` branches. The tags are chosen — utls `v1.8.8-citrus.4`, tls `v0.1.8-citrus.2`, smux `v0.0.0-citrus.1`, restls-client-go `v0.1.9-citrus.1`, exactly on the pinned commits; what is left is publishing them and moving `go.mod` to the tags.
+- **A sing-quic fork.** Hysteria2 padding costs about 4% CPU per stream, and fixing that needs a sing-quic fork.
+- **The TUIC stream limit.** The TUIC server accepts at most 2048 streams per QUIC connection. A sing-box client does not wait for permission to open new streams and gets errors beyond that.
+- **Release tags for the forks.** Citrus takes utls, tls, smux and restls-client-go at commit pseudo-versions from their `dev` branches. The tags are chosen, exactly on the pinned commits: utls `v1.8.8-citrus.4`, tls `v0.1.8-citrus.2`, smux `v0.0.0-citrus.1`, restls-client-go `v0.1.9-citrus.1`. What is left is to publish them and move `go.mod` to the tags.
