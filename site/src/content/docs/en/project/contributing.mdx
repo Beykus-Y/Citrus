@@ -1,14 +1,16 @@
 ---
 title: Contributing
-description: Branches, pull requests, tests and syncing with mihomo.
+description: How the branches work, what a pull request needs, and how to stay out of the way of the mihomo syncs.
 ---
+
+Fixes, tests and new features are welcome. This page explains how the branches work and what a pull request needs to get merged without extra rounds.
 
 ## Branches
 
 | Branch | What goes there |
 | --- | --- |
 | `dev` | All pull requests. Tested on every push, not packaged. |
-| `main` | Only merges from `dev`, done by maintainers. Builds as `Prerelease-main` and releases. |
+| `main` | Only merges from `dev`, done by maintainers. Releases are built from it. |
 
 **Open every pull request against `dev`.** A PR against `main` will be asked to change its base. Both branches are protected: no direct pushes and no force pushes.
 
@@ -29,17 +31,17 @@ description: Branches, pull requests, tests and syncing with mihomo.
 
 ## Upstream
 
-Citrus follows mihomo's `Alpha` branch. Upstream syncs come in as their own PRs to `dev`, so keep unrelated reformatting of upstream files out of your change: it turns every later sync into a conflict.
+Citrus follows mihomo's `Alpha` branch. Upstream syncs come in as their own PRs to `dev`, so keep unrelated reformatting of upstream files out of your change: otherwise every later sync turns into a conflict.
 
-The Go module path stays `github.com/metacubex/mihomo`: Mikan imports Citrus through a `replace` directive and depends on that path.
+The Go module path stays `github.com/metacubex/mihomo`. The mikan panel imports Citrus through a `replace` directive and depends on that path.
 
 ## Protocols
 
-Citrus has dropped legacy protocols such as VMess. New protocol or transport work should target VLESS, Trojan, Hysteria2, TUIC v5, AnyTLS, TrustTunnel and the other protocols Mikan ships. Ask in an [issue](https://github.com/getmikan/Citrus/issues) before starting larger work.
+Citrus has dropped legacy protocols such as VMess, see [Removed protocols](/Citrus/en/compatibility/#removed-protocols). New protocol or transport work should target VLESS, Trojan, Hysteria2, TUIC v5, AnyTLS, TrustTunnel and the other protocols mikan needs. Ask in an [issue](https://github.com/getmikan/Citrus/issues) before starting larger work, so that nobody does it twice.
 
 ## Security issues
 
-Do not open public issues for vulnerabilities. Report them privately through [GitHub Security Advisories](https://github.com/getmikan/Citrus/security/advisories/new).
+Do not open public issues for vulnerabilities. Report them privately through [GitHub Security Advisories](https://github.com/getmikan/Citrus/security/advisories/new); the [Security](/Citrus/en/security/#reporting-a-vulnerability) page has the details.
 
 ## License
 

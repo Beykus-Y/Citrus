@@ -9,7 +9,7 @@ The roadmap covers the [Citrus](https://github.com/getmikan/Citrus) core and its
 
 ## Done
 
-Four beta releases are out, all built from `dev`: [`v1.0.0-beta.1`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.1), [`v1.0.0-beta.2`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.2), [`v1.0.0-beta.3`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.3) and [`v1.0.0-beta.4`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.4). The [news about the fourth beta](/Citrus/en/news/beta-4/) tells about the latest one. Below is a short version by topic; the full one, with a link to every PR, is in the [changelog](/Citrus/en/changelog/).
+Four beta releases are out: [`v1.0.0-beta.1`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.1), [`v1.0.0-beta.2`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.2), [`v1.0.0-beta.3`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.3) and [`v1.0.0-beta.4`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.4). The [news about the fourth beta](/Citrus/en/news/beta-4/) tells about the latest one. Below is a short version by topic; the full one, with a link to every PR, is in the [changelog](/Citrus/en/changelog/).
 
 ### Users and limits
 
@@ -34,9 +34,10 @@ Four beta releases are out, all built from `dev`: [`v1.0.0-beta.1`](https://gith
 
 ### Security
 
-- **Reviews and audits.** A security review, a code review and a static audit were closed with fixes, including the findings on server handshakes, fallback, 0-RTT replays and the utls and ResTLS forks ([#140](https://github.com/getmikan/Citrus/pull/140)–[#142](https://github.com/getmikan/Citrus/pull/142), [#148](https://github.com/getmikan/Citrus/pull/148)). TLS 1.2 minimum, self-update checked against `checksums.txt`, CI pinned by hash. See [Security](/Citrus/en/security/).
+- **Reviews and audits.** A security review, a code review and a static audit were closed with fixes, including the findings on server handshakes, fallback, 0-RTT replays and the utls and ResTLS forks ([#140](https://github.com/getmikan/Citrus/pull/140)–[#142](https://github.com/getmikan/Citrus/pull/142), [#148](https://github.com/getmikan/Citrus/pull/148)). TLS 1.2 minimum, CI pinned by hash. See [Security](/Citrus/en/security/).
 - **A second audit of the whole core.** Networking and DNS, adapters, inbounds, TUN and the dialer, transports, rules and the tunnel, updates and the controller. Every finding was closed with a fix ([#166](https://github.com/getmikan/Citrus/pull/166)–[#171](https://github.com/getmikan/Citrus/pull/171), [#176](https://github.com/getmikan/Citrus/pull/176)–[#178](https://github.com/getmikan/Citrus/pull/178)). Among them: self-update replaces the core atomically and rolls back on error, Mux.Cool sessions are isolated, and a failed inbound reload rolls back. On Windows the core reports when Forwarding or WeakHostSend is on for the TUN egress interface ([#157](https://github.com/getmikan/Citrus/pull/157)).
 - **The server stays out of places it should not reach.** `egress-guard` keeps inbound users away from private, local and service addresses, cloud metadata included ([#162](https://github.com/getmikan/Citrus/pull/162)). See [Running without root](/Citrus/en/start/server-profile/). `public-dest` makes REALITY dial only a public address of dest ([#206](https://github.com/getmikan/Citrus/pull/206)).
+- **Signed updates.** Self-update installs only builds from a release manifest signed with Ed25519, with key rotation, expiry and rollback protection. The dashboard downloads only with a pinned SHA-256, and GEO databases can be pinned too ([#155](https://github.com/getmikan/Citrus/pull/155)).
 - **Root certificates.** `tls.ca-roots` picks the source, and CAs for state TLS interception are denied by default ([#161](https://github.com/getmikan/Citrus/pull/161)). See [Security](/Citrus/en/security/#root-certificates).
 
 ### Speed and memory
@@ -78,8 +79,6 @@ Four beta releases are out, all built from `dev`: [`v1.0.0-beta.1`](https://gith
 ## Next
 
 - **Shadowsocks 2022 performance.** Every connection allocates two 64 KB buffers up front, and sing-shadowsocks preallocates about 150 KiB per connection in all. The plan is a sing-shadowsocks fork that takes buffers only while data is flowing.
-- **Release signing.** Sign `checksums.txt` in CI and check the signature with a key built into Citrus during self-update.
-- **Authenticity checks for downloaded dashboards and geodata.**
 - **Further hardening.** Reviews and audits go on as the code grows.
 
 ## For the mikan panel and apps

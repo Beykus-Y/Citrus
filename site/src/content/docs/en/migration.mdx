@@ -51,6 +51,7 @@ The controller in Citrus is locked down harder than in mihomo. How it works is o
 
 - **Redirects into private networks are refused.** A public provider, rule-set, geodata or dashboard URL cannot redirect to loopback, private, link-local, CGNAT and similar addresses. A URL that is private to begin with is not restricted.
 - **`size-limit: 0` means 64 MiB**, not unlimited, and `-1` removes the limit. Going over is an update error, and the previous copy stays. The file used to be truncated silently.
+- **The dashboard downloads only with a pinned hash.** `external-ui-url` has to be an HTTPS address, and the downloaded archive has to match `external-ui-sha256`. Without the hash the core downloads no dashboard, neither at start nor through `POST /upgrade/ui`: the log shows an error, and the rest of the core runs. `sha256sum` gives the archive's hash. `external-ui-allow-insecure: true` brings the old behaviour back, but then unchecked JavaScript runs on the controller's origin.
 - **Size bounds:** a provider takes at most 50,000 `proxies` entries and builds at most 10,000 proxies, `override-expr` produces at most 65,536 results, and logic rules nest at most 32 levels deep. Ordinary subscriptions fit with room to spare.
 
 ## Inbounds
@@ -84,7 +85,9 @@ The controller in Citrus is locked down harder than in mihomo. How it works is o
 
 ## Core updates
 
-`/upgrade` checks the package against `checksums.txt` from the same release. A release without that file, or without a line for the package, will not install, and Citrus builds always publish it. `version.txt` is validated, file names inside the archive are ignored, and a zip must hold exactly one file.
+`/upgrade` installs only a build listed in the release's signed manifest: `update-manifest.json` with an Ed25519 signature by a key built into Citrus. The manifest is bound to the update channel and the platform, names the package's size and SHA-256, and is valid for a limited time. The core will not install a build older than the one it runs, not even with `force=true`, so a swapped release cannot roll it back.
+
+mihomo releases publish no such manifest, so `/upgrade` cannot move to them. Self-update from the `dev` branch is not available either: it publishes no signed builds. File names inside the archive are ignored, and a zip must hold exactly one file. More on the [Security](/Citrus/en/security/#tls-and-updates) page.
 
 ## Platforms and builds
 

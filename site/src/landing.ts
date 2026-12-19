@@ -71,7 +71,7 @@ export const strings = {
 				},
 				{
 					title: 'Закрыт по умолчанию',
-					text: 'Контроллер без ключа не выходит в сеть, а обновление ядра сверяется с контрольными суммами релиза. Для сервера есть профиль без root, а код прошёл ревью безопасности и статический аудит.',
+					text: 'Контроллер не открывает порт без ключа, а обновление ставит только сборки с подписью релиза. Для сервера есть профиль без root, а код прошёл ревью безопасности и два аудита.',
 					path: 'security/',
 				},
 			],
@@ -184,7 +184,7 @@ export const strings = {
 				},
 				{
 					title: 'Closed by default',
-					text: 'The controller stays off the network without a key, and a core update is checked against the release checksums. Servers get a profile without root, and the code has been through a security review and a static audit.',
+					text: 'The controller opens no port without a key, and an update installs only builds that carry the release signature. Servers get a profile without root, and the code has been through a security review and two audits.',
 					path: 'security/',
 				},
 			],

@@ -9,7 +9,7 @@ description: Что уже сделано в Citrus, над чем мы рабо
 
 ## Сделано
 
-Вышли четыре бета-релиза, все собраны из `dev`: [`v1.0.0-beta.1`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.1), [`v1.0.0-beta.2`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.2), [`v1.0.0-beta.3`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.3) и [`v1.0.0-beta.4`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.4). О последнем рассказывает [новость о четвёртой бете](/Citrus/news/beta-4/). Ниже коротко, по темам, а подробно, со ссылкой на каждый PR, всё есть в [журнале изменений](/Citrus/changelog/).
+Вышли четыре бета-релиза: [`v1.0.0-beta.1`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.1), [`v1.0.0-beta.2`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.2), [`v1.0.0-beta.3`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.3) и [`v1.0.0-beta.4`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.4). О последнем рассказывает [новость о четвёртой бете](/Citrus/news/beta-4/). Ниже коротко, по темам, а подробно, со ссылкой на каждый PR, всё есть в [журнале изменений](/Citrus/changelog/).
 
 ### Пользователи и лимиты
 
@@ -34,9 +34,10 @@ description: Что уже сделано в Citrus, над чем мы рабо
 
 ### Безопасность
 
-- **Ревью и аудиты.** Ревью безопасности, ревью кода и статический аудит закрыты исправлениями, в том числе находки по серверным рукопожатиям, fallback, повторам 0-RTT и форкам utls и ResTLS ([#140](https://github.com/getmikan/Citrus/pull/140)–[#142](https://github.com/getmikan/Citrus/pull/142), [#148](https://github.com/getmikan/Citrus/pull/148)). TLS 1.2 минимум, самообновление сверяется с `checksums.txt`, CI закреплён по хешам. См. [Безопасность](/Citrus/security/).
+- **Ревью и аудиты.** Ревью безопасности, ревью кода и статический аудит закрыты исправлениями, в том числе находки по серверным рукопожатиям, fallback, повторам 0-RTT и форкам utls и ResTLS ([#140](https://github.com/getmikan/Citrus/pull/140)–[#142](https://github.com/getmikan/Citrus/pull/142), [#148](https://github.com/getmikan/Citrus/pull/148)). TLS 1.2 минимум, CI закреплён по хешам. См. [Безопасность](/Citrus/security/).
 - **Второй аудит всего ядра.** Сеть и DNS, адаптеры, входящие, TUN и dialer, транспорты, правила и tunnel, обновление и контроллер. Все находки закрыты исправлениями ([#166](https://github.com/getmikan/Citrus/pull/166)–[#171](https://github.com/getmikan/Citrus/pull/171), [#176](https://github.com/getmikan/Citrus/pull/176)–[#178](https://github.com/getmikan/Citrus/pull/178)). Среди них: самообновление заменяет ядро атомарно и откатывается при ошибке, сессии Mux.Cool изолированы, неудачная перезагрузка входящих откатывается. На Windows ядро сообщает, если на исходящем интерфейсе TUN включены Forwarding или WeakHostSend ([#157](https://github.com/getmikan/Citrus/pull/157)).
 - **Сервер не ходит туда, куда не надо.** `egress-guard` не пускает пользователей входящих на частные, локальные и служебные адреса, включая метаданные облака ([#162](https://github.com/getmikan/Citrus/pull/162)). См. [Сервер без root](/Citrus/start/server-profile/). `public-dest` у REALITY набирает только публичный адрес dest ([#206](https://github.com/getmikan/Citrus/pull/206)).
+- **Подписанные обновления.** Самообновление ставит только сборки из манифеста релиза с подписью Ed25519, с ротацией ключей, сроком действия и защитой от отката. Дашборд скачивается только с закреплённым SHA-256, а GEO-базам его можно задать ([#155](https://github.com/getmikan/Citrus/pull/155)).
 - **Корневые сертификаты.** `tls.ca-roots` выбирает источник, а CA для государственного перехвата TLS запрещены по умолчанию ([#161](https://github.com/getmikan/Citrus/pull/161)). См. [Безопасность](/Citrus/security/#корневые-сертификаты).
 
 ### Скорость и память
@@ -78,8 +79,6 @@ description: Что уже сделано в Citrus, над чем мы рабо
 ## Дальше
 
 - **Производительность Shadowsocks 2022.** Сейчас каждое соединение сразу выделяет два буфера по 64 КБ, а всего sing-shadowsocks заранее выделяет около 150 КиБ на соединение. План — форк sing-shadowsocks, где буферы берутся, только когда идут данные.
-- **Подпись релизов.** Подписывать `checksums.txt` в CI и проверять подпись ключом, встроенным в Citrus, при самообновлении.
-- **Проверка загружаемых дашбордов и geodata** на подлинность.
 - **Дальнейшее укрепление.** Ревью и аудиты продолжаются по мере роста кода.
 
 ## Для панели и приложений mikan
