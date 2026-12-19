@@ -1,10 +1,10 @@
 ---
-title: Third beta — the desync outbound, Xray-style fallbacks, XHTTP over HTTP/3 and a second audit of the core
-description: v1.0.0-beta.3 — the desync outbound, fallbacks and fallback-page, XHTTP over HTTP/3, egress guard, root certificate sources, speed-group, access after a subscription ends, a second audit of the core, a sync with mihomo.
+title: "The third beta: direct connections through DPI, Xray-style fallbacks and a second audit"
+description: The desync outbound reaches sites directly where DPI filters TLS. The server hides behind a real site as in Xray, keeps users out of its own network and does not trust intercepting CAs. And the whole core went through a second audit.
 date: 2026-11-11
 ---
 
-The third beta release, [`v1.0.0-beta.3`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.3), is out. The full list of changes is in the [changelog](/Citrus/en/changelog/).
+The third beta release, [`v1.0.0-beta.3`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.3), is out. It is about networks with DPI: the client can reach sites directly through the filtering, and the server hides behind a real site. The full list of changes is in the [changelog](/Citrus/en/changelog/).
 
 ## The desync outbound ([#163](https://github.com/getmikan/Citrus/pull/163), [#172](https://github.com/getmikan/Citrus/pull/172), [#180](https://github.com/getmikan/Citrus/pull/180))
 

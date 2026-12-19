@@ -1,6 +1,6 @@
 ---
-title: Post-quantum REALITY, faster XHTTP through CDNs, and a protocol cleanup
-description: Merged into dev — post-quantum REALITY on the client and server, faster packet-up through CDNs, legacy protocols removed, a rejected-auth hook and race fixes.
+title: "Post-quantum REALITY: Citrus connects to current Xray servers again"
+description: Current Xray servers turned away clients without the post-quantum key exchange. Citrus now speaks it as both client and server. Also, XHTTP through a CDN got faster, and the legacy protocols are gone.
 date: 2026-10-12
 ---
 

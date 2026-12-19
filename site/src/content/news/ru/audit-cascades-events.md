@@ -1,6 +1,6 @@
 ---
-title: Аудит закрыт, каскады, события, unix-сокеты и DNSCrypt
-description: Итоги недели в dev — исправления по аудиту, группы-цепочки, поток событий /events, листенеры на unix-сокете, DNSCrypt и проверка с клиентами mihomo.
+title: Аудит закрыт, а панели получили каскады и поток событий
+description: Находки статического аудита исправлены. Группа chain собирает каскад и сама показывает сломанный хоп, а /events сообщает панели о происходящем без опроса.
 date: 2026-10-15
 ---
 
@@ -52,7 +52,7 @@ TCP-листенеры (VLESS, Trojan, TrustTunnel, HTTP, SOCKS и другие)
 
 ## Клиенты mihomo ([#74](https://github.com/getmikan/Citrus/pull/74))
 
-Новые интеграционные тесты запускают официальные релизы mihomo v1.19.31 и v1.19.32 как клиентов против сервера Citrus — так работают приложения пользователей Mikan. Все 31 случая проходят: REALITY с пост-квантовыми настройками, XHTTP, WebSocket, gRPC, Trojan, Shadowsocks 2022, Hysteria2, TUIC v5, AnyTLS, TrustTunnel, Snell, Mieru, Sudoku, HTTP и SOCKS. Несовместимостей не нашлось. Таблица — на странице [Совместимость](/Citrus/compatibility/).
+Новые интеграционные тесты запускают официальные релизы mihomo v1.19.31 и v1.19.32 как клиентов против сервера Citrus — так работают приложения пользователей mikan. Все 31 случая проходят: REALITY с пост-квантовыми настройками, XHTTP, WebSocket, gRPC, Trojan, Shadowsocks 2022, Hysteria2, TUIC v5, AnyTLS, TrustTunnel, Snell, Mieru, Sudoku, HTTP и SOCKS. Несовместимостей не нашлось. Таблица — на странице [Совместимость](/Citrus/compatibility/).
 
 ## Ещё
 
@@ -61,4 +61,4 @@ TCP-листенеры (VLESS, Trojan, TrustTunnel, HTTP, SOCKS и другие)
 - JSON-логи для Loki и ELK: `log-format: json` ([#65](https://github.com/getmikan/Citrus/pull/65)).
 - В форки getmikan/tls и getmikan/utls перенесены исправления безопасности TLS из Go 1.26 ([#58](https://github.com/getmikan/Citrus/pull/58)).
 
-Что дальше — первый релиз и переход панели Mikan на Citrus — на странице [Дорожная карта](/Citrus/roadmap/).
+Что дальше — первый релиз и переход панели mikan на Citrus — на странице [Дорожная карта](/Citrus/roadmap/).

@@ -1,6 +1,6 @@
 ---
-title: Audit closed, cascades, events, unix sockets and DNSCrypt
-description: The week in dev — the audit fixes, chain groups, the /events stream, listeners on a unix socket, DNSCrypt and tests with mihomo clients.
+title: The audit is closed, and panels get cascades and an event stream
+description: The static audit's findings are fixed. A chain group builds a cascade and points at the broken hop itself, and /events tells a panel what happens without polling.
 date: 2026-10-15
 ---
 
@@ -52,7 +52,7 @@ DNSCrypt v2 servers are set as `sdns://` stamps in `nameserver`. Queries go thro
 
 ## mihomo clients ([#74](https://github.com/getmikan/Citrus/pull/74))
 
-A new interop suite runs the official mihomo v1.19.31 and v1.19.32 releases as clients against a Citrus server, the way the apps of Mikan users work. All 31 cases pass: REALITY with post-quantum settings, XHTTP, WebSocket, gRPC, Trojan, Shadowsocks 2022, Hysteria2, TUIC v5, AnyTLS, TrustTunnel, Snell, Mieru, Sudoku, HTTP and SOCKS. No incompatibility was found. The table is on the [Compatibility](/Citrus/en/compatibility/) page.
+A new interop suite runs the official mihomo v1.19.31 and v1.19.32 releases as clients against a Citrus server, the way the apps of mikan users work. All 31 cases pass: REALITY with post-quantum settings, XHTTP, WebSocket, gRPC, Trojan, Shadowsocks 2022, Hysteria2, TUIC v5, AnyTLS, TrustTunnel, Snell, Mieru, Sudoku, HTTP and SOCKS. No incompatibility was found. The table is on the [Compatibility](/Citrus/en/compatibility/) page.
 
 ## Also
 
@@ -61,4 +61,4 @@ A new interop suite runs the official mihomo v1.19.31 and v1.19.32 releases as c
 - JSON logs for Loki and ELK: `log-format: json` ([#65](https://github.com/getmikan/Citrus/pull/65)).
 - The getmikan/tls and getmikan/utls forks carry the TLS security fixes from Go 1.26 ([#58](https://github.com/getmikan/Citrus/pull/58)).
 
-What comes next, the first release and moving the Mikan panel to Citrus, is on the [Roadmap](/Citrus/en/roadmap/).
+What comes next, the first release and moving the mikan panel to Citrus, is on the [Roadmap](/Citrus/en/roadmap/).

@@ -1,10 +1,10 @@
 ---
-title: Четвёртая бета — один QUIC-сервер на диапазон портов, дробление ClientHello, server-names и public-dest
-description: v1.0.0-beta.4 — QUIC-входящие на диапазоне портов, fragment-opts у VLESS, Trojan и AnyTLS, server-names для сертификата, public-dest в REALITY, ALPN h2 вместе с fallback, utls на v1.9.0-alpha.1.
+title: "Четвёртая бета: диапазоны портов без лишней памяти и нода, которая не выдаёт свой домен"
+description: QUIC-входящий на тысяче портов теперь занимает 5–8 МиБ вместо 100–140. Нода отдаёт сертификат только своим именам, клиенты умеют дробить ClientHello, а dest у REALITY можно ограничить интернетом.
 date: 2026-12-05
 ---
 
-Вышел четвёртый бета-релиз [`v1.0.0-beta.4`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.4). Полный список изменений — в [журнале изменений](/Citrus/changelog/).
+Вышел четвёртый бета-релиз [`v1.0.0-beta.4`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.4). Он для тех, кто держит ноды: диапазоны портов QUIC больше не съедают память, а нода не выдаёт свой домен сканерам. Полный список изменений — в [журнале изменений](/Citrus/changelog/).
 
 ## QUIC на диапазоне портов ([#200](https://github.com/getmikan/Citrus/pull/200))
 

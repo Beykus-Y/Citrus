@@ -1,10 +1,10 @@
 ---
-title: Третья бета — исходящий desync, fallbacks как в Xray, XHTTP по HTTP/3 и второй аудит ядра
-description: v1.0.0-beta.3 — outbound desync, fallbacks и fallback-page, XHTTP поверх HTTP/3, egress guard, выбор корневых сертификатов, speed-group, доступ после окончания подписки, второй аудит ядра, синхронизация с mihomo.
+title: "Третья бета: прямые соединения в сетях с DPI, fallbacks как в Xray и второй аудит"
+description: Исходящий desync открывает сайты напрямую там, где DPI фильтрует TLS. Сервер прячется за настоящим сайтом, как в Xray, не пускает пользователей в свою сеть и не доверяет перехватывающим CA. А весь код ядра прошёл второй аудит.
 date: 2026-11-11
 ---
 
-Вышел третий бета-релиз [`v1.0.0-beta.3`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.3). Полный список изменений — в [журнале изменений](/Citrus/changelog/).
+Вышел третий бета-релиз [`v1.0.0-beta.3`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.3). Он о сетях с DPI: клиент умеет ходить на сайты напрямую сквозь фильтрацию, а сервер прячется за настоящим сайтом. Полный список изменений — в [журнале изменений](/Citrus/changelog/).
 
 ## Исходящий desync ([#163](https://github.com/getmikan/Citrus/pull/163), [#172](https://github.com/getmikan/Citrus/pull/172), [#180](https://github.com/getmikan/Citrus/pull/180))
 

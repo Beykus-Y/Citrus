@@ -1,10 +1,10 @@
 ---
 title: Citrus запущен
-description: Сетевое ядро Mikan теперь отдельный проект — форк mihomo со своими релизами. Что уже есть и что планируем.
+description: Ядро mikan переехало в свой репозиторий и выходит своими релизами. Как устроена работа и что мы планируем.
 date: 2026-10-11
 ---
 
-Citrus — сетевое ядро [Mikan](https://miroshka000.github.io/mikan/), форк [MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo). Ядро теперь живёт в своём репозитории [getmikan/Citrus](https://github.com/getmikan/Citrus), с сохранённой историей и авторством upstream, и выходит своими релизами.
+Citrus — сетевое ядро [mikan](https://miroshka000.github.io/mikan/), форк [MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo). Ядро теперь живёт в своём репозитории [getmikan/Citrus](https://github.com/getmikan/Citrus), с сохранённой историей и авторством upstream, и выходит своими релизами.
 
 ## Как устроена разработка
 

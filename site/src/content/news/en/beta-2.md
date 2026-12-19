@@ -1,10 +1,10 @@
 ---
-title: Second beta — faster upload and download, lower latency under load
-description: v1.0.0-beta.2 — a comparison with Xray, sing-box and mihomo on one host, faster download, latency under load, tunnel memory, TUIC, smux and quota fixes.
+title: "The second beta: faster and lighter under load"
+description: We measured Citrus against Xray, sing-box and mihomo on one host. Since then downloads got faster, ping next to downloads fell to 20 ms, and tunnels take less memory.
 date: 2026-10-18
 ---
 
-The second beta release, [`v1.0.0-beta.2`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.2), is out. The full list of changes is in the [changelog](/Citrus/en/changelog/).
+The second beta release, [`v1.0.0-beta.2`](https://github.com/getmikan/Citrus/releases/tag/v1.0.0-beta.2), is out. For the first time we measured Citrus against other servers on one host, and then made downloads faster and ping under load lower. The full list of changes is in the [changelog](/Citrus/en/changelog/).
 
 ## Four servers compared ([#126](https://github.com/getmikan/Citrus/pull/126))
 
