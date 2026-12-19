@@ -1,9 +1,9 @@
 ---
 title: Metrics and health
-description: Prometheus metrics of the core (GET /metrics) and the health probes GET /healthz and GET /readyz.
+description: How to see traffic, users and node health in Prometheus and Grafana, and how a load balancer learns that the core is ready.
 ---
 
-The core serves its metrics in the Prometheus text format on the controller (`external-controller`), next to the rest of the API: traffic, connections, inbounds, users, proxy health checks and the process. Two health probes, `/healthz` and `/readyz`, tell a load balancer or an orchestrator whether the core is running and ready.
+To see how your nodes are doing without logging in to them: traffic, connections, users, the state of the proxies and of the process itself. The core serves all of it in the Prometheus text format right on the controller (`external-controller`), next to the rest of the API. Two health probes, `/healthz` and `/readyz`, tell a load balancer or an orchestrator whether the core is running and ready.
 
 The core does not depend on the Prometheus client library: the text is written by a small built-in writer.
 
@@ -16,8 +16,8 @@ metrics:
 health-without-auth: false # /healthz and /readyz without the secret; off by default
 ```
 
-- `enable` turns `GET /metrics` on (it answers 404 while off) and starts counting the traffic per inbound. The per-inbound counters cost one atomic add per read or write; connections opened while the metrics are off are not counted per inbound.
-- `per-user` adds the per-user series. There are five of them per user, so 10 000 users are about 50 000 series: turn it on only when your Prometheus is ready for that cardinality. The data comes from the [user traffic](/Citrus/en/start/user-stats/) counters, so `user-stats` must stay on.
+- `enable` turns `GET /metrics` on (it answers 404 while off) and starts counting the traffic per inbound. The per-inbound counters cost one atomic add per read or write. Connections opened while the metrics are off are not counted per inbound.
+- `per-user` adds the per-user series. There are five of them per user, so 10 000 users are about 50 000 series. Turn it on only when your Prometheus is ready for that cardinality. The data comes from the [user traffic](/Citrus/en/start/user-stats/) counters, so `user-stats` must stay on.
 
 A reload of the configuration applies the options at once, without restarting the controller.
 
@@ -81,7 +81,7 @@ The bytes are the payload on the outbound side of the tunnel, as in `/traffic` a
 | `citrus_user_online_ips{inbound,user}` | gauge | Online addresses of the user, counted as `max-ips` counts them (an address stays online for a minute after its last connection). |
 | `citrus_user_rejected_total{inbound,user,reason}` | counter | Connections refused by the [user limits](/Citrus/en/start/user-limits/), by `reason`: `expired`, `quota`, `max-conns`, `max-ips`. Only reasons that happened are listed. |
 
-`citrus_user_traffic_bytes_total` is cumulative: a panel that drains the counters with `GET /traffic/users?reset=true` does not affect it. A user's series disappear when its counter is dropped (no connections and idle for 10 minutes, or removed from the configuration) and start from zero when it comes back; Prometheus `rate()` and `increase()` treat that as a counter reset.
+`citrus_user_traffic_bytes_total` is cumulative: a panel that drains the counters with `GET /traffic/users?reset=true` does not affect it. A user's series disappear when the counter is dropped (no connections and idle for 10 minutes, or removed from the configuration) and start from zero when the user comes back. Prometheus `rate()` and `increase()` treat that as a counter reset.
 
 ### Proxies
 
@@ -109,9 +109,9 @@ Only proxies and groups that have been tested at least once are listed, includin
 | `GET /healthz` | The tunnel is running. | While the configuration is being (re)loaded: the body is `suspend` or `inner`. |
 | `GET /readyz` | The configuration is applied and every listener of the `listeners` section listens. | Before the first configuration is applied, during a reload, or when a listener failed to start (the port is taken, a certificate is missing). |
 
-The probes require the `secret` by default. With `health-without-auth: true` they answer without it: they return nothing but the state (`ok`, or the reason without names or addresses), and the rest of the API, `/metrics` included, still requires the secret. An open probe does tell a scanner that the port is a controller, which the 401 of any other route tells as well.
+The probes require the `secret` by default. With `health-without-auth: true` they answer without it, but return nothing but the state: `ok`, or the reason without names or addresses. The rest of the API, `/metrics` included, still requires the secret. An open probe does tell a scanner that the port is a controller, but so does the 401 of any other route.
 
-A reload of the configuration takes a moment, during which `/healthz` answers 503: give a liveness probe a few failures before it restarts the core (for example `failureThreshold: 3` with `periodSeconds: 10` in Kubernetes).
+A reload of the configuration takes a moment, and during it `/healthz` answers 503. So give a liveness probe a few failures before it restarts the core, for example `failureThreshold: 3` with `periodSeconds: 10` in Kubernetes.
 
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:9090/readyz -H "Authorization: Bearer $SECRET"
@@ -152,4 +152,4 @@ citrus_ready == 0 or up{job="citrus"} == 0
 
 ## Cost
 
-Without a scrape the metrics cost nothing but the per-inbound counters (one atomic add per read or write, like the global totals). A scrape walks the counters: with `per-user` and 10 000 users it takes about 10 ms of CPU and produces about 3 MB of text (some 300 bytes per user, more with long inbound and user names). The endpoint compresses it with gzip when the client asks, as Prometheus does: about 200 KB. Without `per-user` a scrape is a few kilobytes whatever the number of users.
+Without a scrape the metrics cost nothing but the per-inbound counters: one atomic add per read or write, like the global totals. A scrape walks the counters. With `per-user` and 10 000 users it takes about 10 ms of CPU and produces about 3 MB of text, some 300 bytes per user (more with long inbound and user names). Prometheus asks for gzip, and then the answer shrinks to about 200 KB. Without `per-user` a scrape is a few kilobytes whatever the number of users.
