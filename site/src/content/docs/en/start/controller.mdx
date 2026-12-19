@@ -1,33 +1,39 @@
 ---
 title: Controller security
-description: When the controller API needs a secret, how it guards against web pages, and what a config reload changes in it.
+description: When the controller needs a secret, how it guards against web pages, and what a config reload changes in it.
 ---
 
-The controller API (`external-controller`, `external-controller-tls`, `external-controller-unix`, `external-controller-pipe`) can change the config, the rules, the inbound users and restart or update the core. The `secret` is its only credential: every path except the [health probes](/Citrus/en/start/metrics/), the `/ui` files and the DoH path needs `Authorization: Bearer <secret>` (browser WebSockets use a [one-time ticket](/Citrus/en/security/#controller-websockets); reusable `?token=` secrets require an explicit compatibility option).
+The controller is the API a dashboard or a panel uses to run the core: it changes the config, the rules and the inbound users, and restarts or updates the core. Because it can do so much, Citrus does not let it open without a key. This page is about how the controller is protected and how to turn it on safely.
+
+There is one key, the `secret`, and every request carries it in `Authorization: Bearer <secret>`. Without it only the [health probes](/Citrus/en/start/metrics/), the `/ui` files and the DoH path are open. A browser websocket uses a [one-time ticket](/Citrus/en/security/#controller-websockets) instead of the key, and the key itself in `?token=` is accepted only with an explicit compatibility option.
+
+The controller listens where the config says: `external-controller` (HTTP), `external-controller-tls` (HTTPS), `external-controller-unix` (a Unix socket) or `external-controller-pipe` (a Windows named pipe).
 
 ## Secret on a network address
 
-Every TCP controller requires a credential, including loopback. Plain HTTP `external-controller` is restricted to loopback by default; a non-loopback bearer secret would travel in clear text. Refused listeners log an error, and `PUT /configs` answers 400 and applies nothing.
+Every TCP controller needs a key, even on loopback. Plain HTTP `external-controller` works only on loopback by default: on a remote address the key would travel in clear text. The core logs the refusal, and `PUT /configs` answers 400 and applies nothing.
 
 Without a secret these work:
 
 - `external-controller-unix` and `external-controller-pipe`, protected by the file mode and the pipe ACL;
-- `external-controller-tls` with `tls.client-auth-type: require-and-verify` (or with `tls.client-auth-cert` set): the client certificate is the credential.
+- `external-controller-tls` with `tls.client-auth-type: require-and-verify` (or with `tls.client-auth-cert` set): the client certificate is the key.
 
-`external-controller-allow-insecure: true` (or `-ext-ctl-allow-insecure`, `CLASH_OVERRIDE_EXTERNAL_CONTROLLER_ALLOW_INSECURE=true`) is the explicit legacy opt-in for a secretless TCP controller or remote plaintext bearer HTTP. Use `external-controller-tls` for remote access.
+For remote access use `external-controller-tls`. The old behaviour, TCP without a key or the key over plain HTTP from another machine, comes back only when asked for: `external-controller-allow-insecure: true`, the `-ext-ctl-allow-insecure` flag or `CLASH_OVERRIDE_EXTERNAL_CONTROLLER_ALLOW_INSECURE=true`.
 
 ## Web pages and a controller without a secret
 
-A TCP controller without a secret exists only in explicit insecure mode or with verified TLS client certificates. The browser guard remains defense in depth for the latter:
+A TCP controller without a secret exists in two cases only: in explicit insecure mode or with verified TLS client certificates. In the second case a browser guard also keeps web pages out:
 
-- answers only requests whose `Host` is an IP address or `localhost`;
-- refuses requests with an `Origin` header (all cross-origin requests and websockets from a browser) unless the origin is the controller itself (the bundled `/ui`) or is listed literally in `external-controller-cors.allow-origins`; `"*"` does not count.
+- it answers only requests whose `Host` is an IP address or `localhost`;
+- it refuses requests with an `Origin` header, which means every cross-origin request and websocket from a browser. The exceptions are the controller itself (the bundled `/ui`) and origins listed literally in `external-controller-cors.allow-origins`; `"*"` does not count.
 
-Programs (scripts, panels, `curl`) send no `Origin`. A hosted dashboard such as MetaCubeXD needs a `secret` or verified client certificate, plus its origin in `allow-origins` when applicable. Explicit insecure mode turns this guard off.
+Programs (scripts, panels, `curl`) send no `Origin`. A hosted dashboard such as MetaCubeXD needs a `secret` or a verified client certificate, plus its origin in `allow-origins` when that applies. Insecure mode turns this guard off.
 
 ## Reloading the config
 
-`PUT /configs`, `SIGHUP` (`systemctl reload citrus`) and a restart apply the controller settings of the new config: `secret`, the addresses, `tls`, `external-controller-cors`, `external-ui`. When one of them changes, the controller listeners restart (the `PUT /configs` response is sent first) and the open websocket streams (`/logs`, `/traffic`, `/memory`, `/connections`, `/events`) are closed, so nothing authorized by a retired secret stays open. Command line overrides apply on every reload. Use `-secret-file`; literal `-secret`, `-age-secret-key` and `-config` are refused unless `-allow-secret-arguments` explicitly restores the process-list exposure. A reload that does not change the controller leaves its connections alone.
+`PUT /configs`, `SIGHUP` (`systemctl reload citrus`) and a restart apply the controller settings of the new config: `secret`, the addresses, `tls`, `external-controller-cors` and `external-ui`. When one of them changes, the controller listeners restart (the `PUT /configs` response goes out first). The open websocket streams (`/logs`, `/traffic`, `/memory`, `/connections`, `/events`) are closed, so nothing allowed by the old key stays open. A reload that does not change the controller leaves its connections alone.
+
+Command line overrides apply on every reload. Pass the key with `-secret-file`: literal `-secret`, `-age-secret-key` and `-config` show in the process list, so the core refuses them unless `-allow-secret-arguments` explicitly allows it.
 
 ## Core version
 
@@ -37,10 +43,10 @@ Programs (scripts, panels, `curl`) send no `Origin`. A hosted dashboard such as 
 {"meta": true, "version": "v1.0.0-beta.3", "core": "citrus"}
 ```
 
-mihomo clients skip the extra field. An app that works with both cores can name the core by `core`, and take it for mihomo when the field is missing.
+mihomo clients skip the extra field. An app that works with both cores tells them apart by `core`, and takes the core for mihomo when the field is missing.
 
 ## Limits
 
-Every controller listener cuts off a client that has not sent its request headers (or finished the TLS handshake) in 10 seconds, closes idle keep-alive connections after 2 minutes and accepts at most 256 KiB of headers. The streams are not limited in time.
+Every controller listener cuts off a client that has not sent its request headers or finished the TLS handshake in 10 seconds. It closes idle keep-alive connections after 2 minutes and accepts at most 256 KiB of headers. The streams are not limited in time.
 
-`GET /connections` as a websocket takes `interval` in milliseconds from 1 to 3600000; any other value is answered with 400.
+`GET /connections` as a websocket takes `interval` in milliseconds, from 1 to 3600000. Any other value is answered with 400.

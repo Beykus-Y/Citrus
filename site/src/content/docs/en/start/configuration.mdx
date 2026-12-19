@@ -1,11 +1,11 @@
 ---
 title: Configuration
-description: Where to find the full config.yaml reference and what sections it has.
+description: A map of config.yaml, where to read about each section, and what works differently in Citrus than in mihomo.
 ---
 
-The full reference is [`docs/config.yaml`](https://github.com/getmikan/Citrus/blob/main/docs/config.yaml) in the repository: every key with example values. Its comments are still mostly in Chinese, as upstream.
+A Citrus config is a mihomo config, so if you know one, little here is new. This page is a map: which section does what and where to read about it. Below it is what Citrus does its own way: TUN on Windows, swapping rules on the fly and reloading the config.
 
-The config format is shared with mihomo, so the [mihomo documentation](https://wiki.metacubex.one/) on keys and the controller API applies too.
+The full reference is [`docs/config.yaml`](https://github.com/getmikan/Citrus/blob/main/docs/config.yaml) in the repository: every key with example values. Its comments are still mostly in Chinese, as upstream. The [mihomo documentation](https://wiki.metacubex.one/) on keys and the controller API applies too.
 
 ## Sections
 
@@ -15,26 +15,36 @@ The config format is shared with mihomo, so the [mihomo documentation](https://w
 | `allow-lan`, `bind-address`, `authentication`, `lan-allowed-ips` | LAN access and authentication. |
 | `mode`, `log-level`, `ipv6`, `find-process-mode` | General behaviour. |
 | `log-format`, `log-timestamp-format` | Log format: `text` (the default) or `json`, one object per line for Loki and ELK. |
-| `tcp-concurrent`, `tcp-connect-timeout` | Outbound TCP dialing: race all resolved IPs; total connect budget in milliseconds (default 5000, range 100–600000). |
-| `external-controller`, `external-ui`, `secret` | The controller API and web UI; a network address needs a `secret`, see [Controller security](/Citrus/en/start/controller/). |
+| `tcp-concurrent`, `tcp-connect-timeout` | Outbound TCP connections. `tcp-concurrent` dials all the destination's IPs at once; `tcp-connect-timeout` is the total time to connect in milliseconds (5000 by default, from 100 to 600000). |
+| `external-controller`, `external-ui`, `secret` | The controller API and web UI. A TCP controller does not start without a `secret`, see [Controller security](/Citrus/en/start/controller/). |
 | `user-stats` | Per-user traffic accounting for inbounds (on by default), see [User traffic](/Citrus/en/start/user-stats/). |
 | `user-limits` | Limits of inbound users: speed, connections, addresses, quota, expiry, see [User limits](/Citrus/en/start/user-limits/). |
 | `metrics`, `health-without-auth` | Prometheus metrics (`GET /metrics`) and the `/healthz`, `/readyz` probes, see [Metrics and health](/Citrus/en/start/metrics/). |
 | `egress-guard` | Keeps the users of the server inbounds away from the private, local and cloud metadata addresses through `DIRECT` (on by default), see [Server without root](/Citrus/en/start/server-profile/#egress-guard). |
 | `tun` | The TUN device and network stack. On Windows see [TUN on Windows](#tun-on-windows). |
 | `dns`, `hosts` | DNS servers (DNSCrypt v2 `sdns://` stamps included), fake IP, policies for DNS queries. |
-| `dns.serve-expired`, `dns.serve-expired-ttl`, `dns.serve-expired-client-timeout` | Serving expired cache entries while they refresh (RFC 8767). By default an expired entry is answered at once and refreshed in the background, as before; a TTL and client timeout give RFC 8767 behaviour. |
-| `sniffer` | Domain detection from traffic (TLS, HTTP, QUIC) and BitTorrent detection for the `PROTOCOL` rule; `skip-threshold` sets after how many failures a destination is no longer sniffed. |
-| `proxies`, `proxy-groups`, `proxy-providers` | Outbound proxies, selection groups and remote proxy sets; `type: chain` groups for cascades, see [Chains](/Citrus/en/start/chains/); `type: desync` for direct connections in networks with DPI filtering, see [Desync outbound](/Citrus/en/start/desync/). |
+| `dns.serve-expired`, `dns.serve-expired-ttl`, `dns.serve-expired-client-timeout` | Serving expired cache entries while they refresh (RFC 8767). By default an expired entry is answered at once and refreshed in the background, as before. A TTL and a client timeout give RFC 8767 behaviour. |
+| `sniffer` | Domain detection from traffic (TLS, HTTP, QUIC) and BitTorrent detection for the `PROTOCOL` rule. `skip-threshold` sets after how many failures a destination is no longer sniffed. |
+| `proxies`, `proxy-groups`, `proxy-providers` | Outbound proxies, selection groups and remote proxy sets. A `type: chain` group builds a cascade, see [Chains](/Citrus/en/start/chains/). A `type: desync` proxy is a direct connection for networks with DPI filtering, see [Desync outbound](/Citrus/en/start/desync/). |
 | `rules`, `sub-rules`, `rule-providers` | Routing rules and remote rule sets. |
-| `listeners`, `tunnels` | Extra inbounds, including server protocols. TCP listeners can listen on a unix socket: `listen: unix:/path`, with the mode set by `unix-mode`. They also take `proxy-protocol: true`: every TCP connection must then start with a PROXY protocol v1 or v2 header, whose client address becomes the source address (logs, rules, per-user IP limits). Only the peers in `proxy-protocol-trusted` (loopback by default) may send it; anything else is closed. UDP is not affected. |
+| `listeners`, `tunnels` | Extra inbounds, including server protocols. TCP listeners can listen on a unix socket (`listen: unix:/path`, with the mode set by `unix-mode`) and accept the [PROXY protocol](#proxy-protocol). |
 | `geox-url`, `geo-auto-update` | Where and how often to update geodata. |
+
+## PROXY protocol
+
+When a load balancer or another proxy sits in front of Citrus, the core sees its address instead of the client's. `proxy-protocol: true` on a TCP listener fixes that: every connection must then start with a PROXY protocol v1 or v2 header, and the client address in it becomes the source address. Logs, rules and the user's address limit all see it.
+
+Only the peers in `proxy-protocol-trusted` (loopback by default) may send the header; any other connection is closed. UDP is not affected.
 
 ## TUN on Windows
 
-With `auto-route` on Windows, the core's own connections go out bound to the egress interface: the default interface with `auto-detect-interface` (on by default), or the interface of `interface-name`. Windows ignores that binding when `Forwarding` or `WeakHostSend` is on for the interface, and the connections loop back into the TUN: nothing works, DNS fails and the log fills with loopback rejects. Internet Connection Sharing and Mobile Hotspot turn `Forwarding` on for the shared uplink and may leave it on after they stop.
+If nothing opens on Windows with TUN and `auto-route`, DNS does not answer and the log fills with loopback rejects, `Forwarding` or `WeakHostSend` is most likely on for the egress interface.
 
-The core does not change these flags, since turning them off stops the sharing. It checks them on the egress interfaces (never on the TUN itself), for IPv4 and IPv6, on every network change and every 5 seconds, and reports when they turn on: one warning in the log, naming the interface, the flags and the family, and a `tun.forwarding` [event](/Citrus/en/start/events/) with `state: on`, so an app can offer to fix it. When the flags are off again, or the interface is no longer the egress one, it logs an info line and sends `state: cleared`. To fix it, turn both flags off as administrator:
+With `auto-route`, the core's own connections are bound to the egress interface: the default interface with `auto-detect-interface` (on by default), or the interface of `interface-name`. With those flags Windows ignores the binding, and the connections loop back into the TUN. Internet Connection Sharing and Mobile Hotspot turn `Forwarding` on for the shared uplink, and it may stay on after the sharing stops.
+
+The core does not change these flags, since turning them off stops the sharing. But it watches them on the egress interfaces (never on the TUN itself), for IPv4 and IPv6, on every network change and every 5 seconds. When they turn on, the log gets one warning naming the interface, the flags and the family, and an app gets a `tun.forwarding` [event](/Citrus/en/start/events/) with `state: on`, so it can offer a fix. When the flags are off again, or the interface is no longer the egress one, the core logs an info line and sends `state: cleared`.
+
+To fix it, turn both flags off as administrator:
 
 ```powershell
 Set-NetIPInterface -InterfaceAlias "Wi-Fi" -Forwarding Disabled -WeakHostSend Disabled
@@ -44,9 +54,11 @@ Sharing that connection through Mobile Hotspot or ICS stops working until the fl
 
 ## Rules at runtime
 
-`PUT /rules` with the body `{"rules": ["DOMAIN,a.com,DIRECT", "MATCH,PROXY"]}` replaces the top level rules without a config reload. The lines are written as in `rules:` and parsed by the same code: targets are proxies and groups, and `RULE-SET`, `SUB-RULE` and logic rules work. The whole list is validated before the swap; a bad line gives 400 with the error and leaves the rules unchanged. Proxies of `proxy-providers` cannot be targets (as in the config): use a group. `sub-rules` and `rule-providers` stay as they are.
+Rules can be swapped without reloading the config, for example when a panel moves a user into [grace access](/Citrus/en/start/grace-access/). `PUT /rules` with the body `{"rules": ["DOMAIN,a.com,DIRECT", "MATCH,PROXY"]}` replaces the top level rules. The lines are written as in `rules:` and parsed by the same code: a target is a proxy or a group, and `RULE-SET`, `SUB-RULE` and logic rules work. Proxies of `proxy-providers` cannot be targets, as in the config, so use a group. `sub-rules` and `rule-providers` stay as they are.
 
-The replacement lives in memory only: the next config reload (`PUT /configs`, `systemctl reload`, a restart) brings back the rules of the file. The response is `{"count": N, "ephemeral": true}`.
+The whole list is checked before the swap. A bad line gives 400 with the error, and the rules stay as they were. A successful swap answers `{"count": N, "ephemeral": true}`.
+
+The replacement lives in memory only: the next config reload (`PUT /configs`, `systemctl reload`, a restart) brings back the rules of the file.
 
 ## Testing
 
@@ -58,4 +70,4 @@ The command parses the config and exits without starting anything. The packaged 
 
 ## Reloading
 
-`PUT /configs` (with or without `force=true`) and `systemctl reload citrus` apply the access policy of the new config at once: `allow-lan`, `bind-address`, `skip-auth-prefixes`, `lan-allowed-ips`, `lan-disallowed-ips`, `authentication`, the built-in `ss-config` and `tuic-server`. Without `force=true` the built-in `port`, `socks-port`, `redir-port`, `tproxy-port` and `mixed-port` listeners keep the ports they run on (a client may have changed them with `PATCH /configs`); they are rebound when `allow-lan` or `bind-address` changed.
+`PUT /configs` (with or without `force=true`) and `systemctl reload citrus` apply the access policy of the new config at once: `allow-lan`, `bind-address`, `skip-auth-prefixes`, `lan-allowed-ips`, `lan-disallowed-ips`, `authentication`, the built-in `ss-config` and `tuic-server`. Without `force=true` the built-in `port`, `socks-port`, `redir-port`, `tproxy-port` and `mixed-port` listeners keep the ports they run on: a client may have changed them with `PATCH /configs`. When `allow-lan` or `bind-address` changed, they are rebound.

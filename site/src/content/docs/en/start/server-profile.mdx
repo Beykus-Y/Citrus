@@ -1,13 +1,15 @@
 ---
 title: Server without root
-description: Separate systemd and Docker profiles for Citrus server inbounds.
+description: How to run Citrus on a server as its own user with next to no rights, in systemd or Docker, and how the core keeps users out of the server's own network.
 ---
 
-This profile runs ordinary TCP/UDP server inbounds. TUN, transparent proxying, host route management and raw ICMP are unavailable. Existing `citrus.service`, `citrus@.service` and the main Dockerfile retain their settings for those roles.
+A VPN server does not need root. This profile runs Citrus as its own user, with next to no rights and a read-only config. Even if someone took over the process through a bug, they would have nothing to change the system with.
+
+The profile is meant for ordinary TCP and UDP server inbounds. TUN, transparent proxying, host route management and raw ICMP are not available in it: for those, `citrus.service`, `citrus@.service` and the main Dockerfile keep their own settings.
 
 ## systemd
 
-Packages include `citrus-server.service`, `/usr/lib/sysusers.d/citrus-server.conf` and the template `/usr/share/citrus/server-config.yaml`. Enable this profile separately; installing a package does not start it. After installing the package:
+Packages include `citrus-server.service`, `/usr/lib/sysusers.d/citrus-server.conf` and the template `/usr/share/citrus/server-config.yaml`. The profile is turned on separately: installing a package does not start it. After installing the package:
 
 ```bash
 sudo systemd-sysusers /usr/lib/sysusers.d/citrus-server.conf
@@ -22,7 +24,7 @@ journalctl -u citrus-server -f
 
 For a source installation, first install the binary to `/usr/bin/citrus`, the unit from `.github/release/citrus-server.service` to `/usr/lib/systemd/system/`, the sysusers file to `/usr/lib/sysusers.d/citrus-server.conf`, and `docker/server-config.yaml` to `/usr/share/citrus/server-config.yaml`.
 
-The core runs as `citrus-server`, with only `CAP_NET_BIND_SERVICE` for ports below 1024 and no privilege escalation. For ports at or above 1024, remove that capability too with `systemctl edit citrus-server`:
+The core runs as the `citrus-server` user and cannot escalate privileges. The only right it keeps is `CAP_NET_BIND_SERVICE`, to listen on ports below 1024. If your ports are 1024 and up, remove that one too with `systemctl edit citrus-server`:
 
 ```ini
 [Service]
@@ -30,21 +32,23 @@ CapabilityBoundingSet=
 AmbientCapabilities=
 ```
 
-Store the config, certificates and private keys in `/etc/citrus-server/`: owner `root:citrus-server`, directories `0750`, files `0640`. Parent directories must also be traversable by that group. Relative paths resolve under `/var/lib/citrus-server`; use absolute paths for keys. `SAFE_PATHS=/etc/citrus-server` lets the core read this directory, while the systemd sandbox keeps it read-only.
+Keep the config, certificates and private keys in `/etc/citrus-server/`: owner `root:citrus-server`, directories `0750`, files `0640`. Parent directories must be traversable by that group too. Relative paths resolve under `/var/lib/citrus-server`, so write absolute paths for keys. `SAFE_PATHS=/etc/citrus-server` lets the core read this directory, and the systemd sandbox keeps it read-only.
 
-Put caches, geodata, providers, UI and other writable files under `/var/lib/citrus-server/` (the `-d` argument). systemd creates it owned by `citrus-server` with mode `0700`; `/run/citrus-server/` is available for runtime sockets. API operations that write the config file are unavailable: edit it as administrator and run `sudo systemctl reload citrus-server`. In-memory user management does not need config writes. Do not run both profiles on the same ports or share their data directories.
+Put caches, geodata, providers, UI and other writable files under `/var/lib/citrus-server/` (the `-d` argument). systemd creates it owned by `citrus-server` with mode `0700`, and `/run/citrus-server/` is there for runtime sockets.
 
-Update the binary through the package manager and update containers by replacing the image. The profile permissions prevent the core self-updater from replacing its executable.
+In this profile the API cannot change the config by writing the file: edit it as an administrator and run `sudo systemctl reload citrus-server`. The API changes inbound users in memory, which needs no config write. Do not run both profiles on the same ports or share their data directories.
+
+Update the binary with the package manager and a container by replacing the image. Self-update will not work here: the profile has no right to replace its own executable.
 
 ## Docker
 
-The separate `Dockerfile.server` takes the same `bin/` artifacts as the main Dockerfile: `bin/version.txt` and the matching compressed Linux binary (see `docker/file-name.sh`). It is not automatically published under a separate tag. Build for the current platform:
+The separate `Dockerfile.server` takes the same `bin/` artifacts as the main Dockerfile: `bin/version.txt` and the matching compressed Linux binary (see `docker/file-name.sh`). There is no ready-made image under a tag of its own; you build it yourself. Build for the current platform:
 
 ```bash
 docker build -f Dockerfile.server -t citrus-server:local .
 ```
 
-The image uses UID/GID `65532:65532`, has no iptables and does not download geodata during the build. Its template opens no listening ports; add your authenticated inbounds. Prepare a `./server-config` directory readable by this UID, containing `config.yaml` and keys. For secrets, directories `0750` and files `0640` with group 65532 suffice; on SELinux systems configure the access labels separately.
+The image runs as UID/GID `65532:65532`, has no iptables and does not download geodata during the build. Its template opens no ports, so add your own authenticated inbounds. Before the first run, prepare a `./server-config` directory with `config.yaml` and the keys, readable by that UID. For secrets, directories `0750` and files `0640` with group 65532 are enough; on SELinux systems set the access labels separately.
 
 ```bash
 docker volume create citrus-server-data
@@ -56,17 +60,21 @@ docker run -d --name citrus-server --restart unless-stopped \
   -p 443:10443/tcp -p 443:10443/udp citrus-server:local
 ```
 
-Here the inbound listens on 10443 inside the container and Docker publishes host port 443; the process needs zero capabilities. Publish only the TCP/UDP ports your protocol uses. Use absolute TLS-key paths under `/etc/citrus` and writable paths under `/var/lib/citrus`. A new named volume inherits UID 65532 from the image. Set an existing volume or a bind-mounted data directory to owner 65532 and mode `0700` beforehand; the image does not chown files at startup. Geodata updates, when required by the config, are downloaded into the data directory at runtime.
+Here the inbound listens on 10443 inside the container and Docker publishes it as port 443 on the host, so the process needs no capabilities at all. Publish only the TCP and UDP ports your protocol uses. Give TLS keys as absolute paths under `/etc/citrus` and keep writable files under `/var/lib/citrus`.
+
+A new named volume gets owner 65532 from the image. Give an existing volume or a bind-mounted data directory owner 65532 and mode `0700` beforehand: the image does not change owners at startup. If the config needs geodata, the core downloads it into the data directory while it runs.
 
 ## Egress guard
 
-Through `DIRECT`, the authenticated users of the server inbounds (`vless`, `trojan`, `shadowsocks`, `snell`, `tuic`, `hysteria2`, `anytls`, `mieru`, `sudoku`, `trusttunnel`, `shadowquic`) cannot reach the server's own network. This is on by default. The guard refuses:
+A VPN user should not be able to reach your server's controller, its local network or the cloud metadata through it. So the users of the server inbounds (`vless`, `trojan`, `shadowsocks`, `snell`, `tuic`, `hysteria2`, `anytls`, `mieru`, `sudoku`, `trusttunnel`, `shadowquic`) cannot reach the server's own network through `DIRECT`. The guard is on by default and refuses:
 
 - loopback, private, link-local, CGNAT (`100.64.0.0/10`), ULA, multicast, unspecified and reserved addresses;
 - the cloud metadata services: `169.254.169.254`, `fd00:ec2::254`, `100.100.100.200`, `192.0.0.192`;
 - the addresses of this host's interfaces, where the controller, the inbounds and every other local service listen.
 
-The guard checks IP literals and the addresses a domain resolves to, right before the connect, so a domain cannot rebind into the LAN after the rules. It covers TCP and UDP. A UDP datagram to a blocked address is dropped, and so is a datagram that comes from one. The check runs inside `DIRECT` after the rules, so a rule like `IP-CIDR,10.0.0.0/8,DIRECT` does not open it. Proxies other than `DIRECT` are not checked, because their server dials the destination.
+The guard checks IP literals and the addresses a domain resolves to, right before the connect, so a domain cannot rebind into the LAN after the rules (DNS rebinding). It covers TCP and UDP: a UDP datagram to a blocked address is dropped, and so is a datagram that comes from one.
+
+The check runs inside `DIRECT`, after the rules, so a rule like `IP-CIDR,10.0.0.0/8,DIRECT` does not open it. Other proxies are not checked, because their server dials the destination, not this one.
 
 A blocked dial is logged as a warning:
 
@@ -74,7 +82,7 @@ A blocked dial is logged as a warning:
 [TCP] dial DIRECT (match Match/) 198.51.100.7:40000 --> 127.0.0.1:9090 error: egress guard blocked 127.0.0.1: private, loopback, link-local, reserved or cloud metadata address, not reachable from inbound vless-in (user alice) (allow it with egress-guard.allow-ips, or egress-guard: false on the listener)
 ```
 
-To let the users reach what they need, such as a database on the LAN, list it in `allow-ips`. Each entry is a CIDR, a single address or an `address:port`. An entry with a port opens that port only, for example a website on this host's public address, while the controller and the other ports of the host stay closed:
+If the users need something specific, such as a database on the LAN, list it in `allow-ips`. Each entry is a CIDR, a single address or an `address:port`, and an entry with a port opens that port only. That way a website on this host's public address can be open while the controller and the host's other ports stay closed:
 
 ```yaml
 egress-guard:
@@ -91,10 +99,10 @@ Every listener takes its own `egress-guard`, which overrides `enable` for that l
 
 The local client inbounds (`http`, `socks`, `mixed`, `redir`, `tproxy`, `tun`, `tunnel`) are not guarded by default, so a client config behaves as before.
 
-The guard does not know a public address of this host that sits behind NAT and is not on an interface. Keep the controller on `127.0.0.1` or on a unix socket anyway.
+The guard does not know a public address of this host that sits behind NAT and is not on an interface. That is one more reason to keep the controller on `127.0.0.1` or on a unix socket.
 
 ## Validation
 
-CI runs the real binary in both profiles. The systemd check verifies UID, effective capabilities, no privilege escalation, writable state and no TUN. Docker is tested with a read-only root filesystem, zero capabilities, a writable volume and a real HTTP proxy request: authenticated traffic succeeds and anonymous traffic gets 407. Repeat the Docker check locally with `bash .github/scripts/test-server-profile.sh /path/to/linux-amd64-citrus`.
+CI checks both profiles on the real binary. In systemd it looks at the UID, the effective capabilities, the ban on privilege escalation, access to the data directory and the absence of TUN. Docker runs with a read-only root filesystem, no capabilities, a writable volume and a real HTTP proxy: a request with a password goes through, one without gets 407. You can repeat the Docker check yourself with `bash .github/scripts/test-server-profile.sh /path/to/linux-amd64-citrus`.
 
 See [systemd.exec](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html) for sandbox settings and [sysusers.d](https://www.freedesktop.org/software/systemd/man/latest/sysusers.d.html) for the account format.

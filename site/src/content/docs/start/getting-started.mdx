@@ -1,20 +1,17 @@
 ---
 title: Быстрый старт
-description: Скачать Citrus, положить конфиг и запустить ядро.
+description: Какой файл скачать, куда положить конфиг и как запустить Citrus вручную или службой.
 ---
 
 import { Steps } from '@astrojs/starlight/components';
 
+Всё для первого запуска: какой файл скачать, куда положить конфиг и как запустить ядро вручную или службой.
+
 ## Скачать
 
-Сборки лежат в [релизах на GitHub](https://github.com/getmikan/Citrus/releases). Файлы называются `citrus-<os>-<arch>-<версия>`:
+Сборки лежат в [релизах на GitHub](https://github.com/getmikan/Citrus/releases), [последний релиз](https://github.com/getmikan/Citrus/releases/latest) сверху. Файл называется `citrus-<os>-<arch>-<версия>`, например `citrus-linux-arm64-v1.0.0-beta.4.gz`.
 
-| Канал | Тег | Что это |
-| --- | --- | --- |
-| release | `vX.Y.Z` ([последний](https://github.com/getmikan/Citrus/releases/latest)) | Стабильные версии. |
-| Prerelease-main | [`Prerelease-main`](https://github.com/getmikan/Citrus/releases/tag/Prerelease-main) | Сборка ветки `main`. |
-
-В пререлизах вместо версии стоят ветка и коммит, например `citrus-linux-arm64-main-1a2b3c4.gz`. Ветка `dev` проходит тесты, но не собирается в пакеты; чтобы попробовать её, [соберите ядро из исходников](#собрать-из-исходников).
+Изменения из ветки `dev` попадают в следующий релиз. Чтобы попробовать их раньше, [соберите ядро из исходников](#собрать-из-исходников).
 
 - **Linux, macOS, FreeBSD:** `.gz` с одним бинарником. Для Linux есть ещё `.deb`, `.rpm` и `.pkg.tar.zst`.
 - **Windows:** `.zip` с `citrus-windows-<arch>.exe`.
@@ -62,7 +59,7 @@ rules:
   - MATCH,DIRECT
 ```
 
-Прокси, группы и правила добавляются по [справочнику конфига](/Citrus/start/configuration/). Конфиг от mihomo обычно подходит как есть; что может потребовать правок, собрано на странице [Переход с mihomo](/Citrus/migration/).
+Прокси, группы и правила добавляются по [справочнику конфига](/Citrus/start/configuration/). Конфиг от mihomo обычно подходит как есть, а что в нём может потребовать правок, собрано на странице [Переход с mihomo](/Citrus/migration/).
 
 ## Запуск
 
@@ -76,8 +73,8 @@ citrus -d ~/.config/citrus
 | `-f <файл>` | Конкретный файл конфига. |
 | `-t` | Проверить конфиг и выйти. |
 | `-v` | Показать версию. |
-| `-secret-file <file>` | Прочитать `secret` контроллера из файла (`CLASH_OVERRIDE_SECRET_FILE`); в отличие от `-secret`, не виден в списке процессов. |
-| `-age-secret-key-file <file>` | Прочитать age-ключ для расшифровки конфига из файла (`CLASH_AGE_SECRET_KEY_FILE`). `citrus age decrypt` и `citrus age convert` тоже принимают ключ как `@file`. |
+| `-secret-file <файл>` | Прочитать `secret` контроллера из файла (`CLASH_OVERRIDE_SECRET_FILE`). В отличие от `-secret`, его не видно в списке процессов. |
+| `-age-secret-key-file <файл>` | Прочитать age-ключ для расшифровки конфига из файла (`CLASH_AGE_SECRET_KEY_FILE`). `citrus age decrypt` и `citrus age convert` тоже принимают ключ как `@file`. |
 
 Проверить конфиг перед перезапуском:
 
@@ -101,7 +98,7 @@ journalctl -u citrus -f
 
 ## Дашборд
 
-Включите API контроллера в конфиге (`external-controller: 127.0.0.1:9090` и `secret`) и подключите совместимый дашборд, например [MetaCubeXD](https://github.com/MetaCubeX/metacubexd). Контроллер без secret отклоняет запросы браузера с других сайтов и не запускается на сетевом адресе, см. [Безопасность контроллера](/Citrus/start/controller/).
+Чтобы смотреть соединения и переключать прокси в браузере, включите API контроллера (`external-controller: 127.0.0.1:9090` и `secret`) и подключите совместимый дашборд, например [MetaCubeXD](https://github.com/MetaCubeX/metacubexd). `secret` нужен даже на `127.0.0.1`: без него контроллер не запустится. Подробнее в [Безопасности контроллера](/Citrus/start/controller/).
 
 ## Собрать из исходников
 
