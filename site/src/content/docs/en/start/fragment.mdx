@@ -1,11 +1,11 @@
 ---
 title: Splitting the ClientHello
-description: fragment-opts cuts the first TLS ClientHello of a VLESS, Trojan or AnyTLS proxy into TLS records, so that a DPI does not read the server name in it whole.
+description: fragment-opts cuts the first ClientHello of a VLESS, Trojan or AnyTLS proxy into TLS records, so DPI cannot read the server name in it.
 ---
 
-`fragment-opts` on a VLESS, Trojan or AnyTLS proxy cuts the first TLS ClientHello of each TCP connection from the proxy to its server into TLS records of `length` bytes: all the records go in one write to the socket, or, with `delay`, each in a write of its own after a pause. A DPI that reads the server name from the first TLS record or the first TCP packet finds it cut. The server joins the records into the same ClientHello and needs no settings: plain TLS servers and REALITY in Xray and Citrus do so. The traffic inside the tunnel is unchanged.
+Many DPI systems tell where a connection goes by the server name in its first TLS packet. `fragment-opts` on a VLESS, Trojan or AnyTLS proxy cuts the first ClientHello of each connection to the server into TLS records of `length` bytes, and DPI finds the name cut. The server joins the records into the same ClientHello, so it needs no settings: plain TLS servers and REALITY in Xray and Citrus do that. The traffic inside the tunnel is unchanged.
 
-The keys and their meaning are those of ClashFest and SlothClash and of the `fragment` mask of Xray's `finalmask` with `packets: tlshello`. The cuts are made by the [desync](https://github.com/Nemu-x/desync) library, as `tlsrec` and `split` of the [desync outbound](/Citrus/en/start/desync/) make them. The key works from Citrus v1.0.0-beta.4.
+The records go to the socket in one write, or, with `delay`, each in a write of its own after a pause. The keys and their meaning are those of ClashFest, SlothClash and the `fragment` mask of Xray's `finalmask` with `packets: tlshello`. The cuts are made by the [desync](https://github.com/Nemu-x/desync) library, the same way `tlsrec` and `split` of the [desync outbound](/Citrus/en/start/desync/) make them. The key is there from Citrus v1.0.0-beta.4.
 
 ```yaml
 proxies:
@@ -33,23 +33,23 @@ The mikan panel sends `length: 100-200` with `delay: 0` (splitting into TLS reco
 | --- | --- |
 | `packets` | `tlshello`: the ClientHello is cut. There is no other value; empty is `tlshello` too. |
 | `length` | Bytes of the ClientHello in each record: a number or a `from-to` range, at least 1, default `10-20`. The length of each record is drawn anew; the last one takes the rest. |
-| `delay` | The pause between records in milliseconds, a number or a range, default `0`. With `0` the records go in one write to the socket, which the operating system cuts into TCP segments. Above 0 each record goes in a write of its own after a pause, and connecting takes that much longer. |
-| `max-split` | At most this many records, a number or a range, default `0`: no limit. |
+| `delay` | The pause between records in milliseconds, a number or a range, default `0`. With `0` the records go in one write to the socket, and the operating system cuts it into TCP segments. Above 0 each record goes in a write of its own after a pause, and connecting takes that much longer. |
+| `max-split` | At most this many records, a number or a range. The default `0` means no limit. |
 
-Numbers can be YAML numbers (`delay: 0`), and the range `200-100` reads as `100-200`. The lengths, `max-split` and the pause are drawn anew for each connection. `fragment-opts: {}` is no splitting.
+Numbers can be YAML numbers (`delay: 0`), and the range `200-100` reads as `100-200`. The lengths, `max-split` and the pause are drawn anew for each connection. `fragment-opts: {}` means no splitting.
 
 ## When nothing is cut
 
-- The proxy dials through another one (`dialer-proxy`, and the hops of a [chain](/Citrus/en/start/chains/) after the first): its ClientHello goes inside the other proxy's tunnel, where it cannot be seen. Splitting is off, and the log says so.
-- A connection that does not start with a ClientHello is not changed. Everything after the ClientHello passes as it is too. The first 16 KiB of the ClientHello are cut, as much as one TLS record holds; a usual ClientHello is 0.5–2 KiB.
+- The proxy dials through another one (`dialer-proxy`, and the hops of a [chain](/Citrus/en/start/chains/) after the first). Its ClientHello goes inside the other proxy's tunnel, where nobody sees it anyway, so splitting is off and the log says so.
+- A connection that does not start with a ClientHello is not changed. Everything after the ClientHello passes as it is too. The first 16 KiB of the ClientHello are cut, as much as one TLS record holds, and a usual ClientHello is 0.5–2 KiB.
 - UDP: QUIC (XHTTP over HTTP/3) is not cut. WebSocket, gRPC and XHTTP over TLS cut the ClientHello of their connections.
 
-A config error on loading:
+The config does not load when:
 
-- a bad value; the error names the key (`fragment-opts.length` and the others);
-- `packets` other than `tlshello`. A range of writes (`1-3`), which Xray, ClashFest and SlothClash take, cuts the writes after the ClientHello too;
-- a proxy without `tls`;
-- together with `shadow-tls-opts`, `restls-opts` or `jls-opts`. A ShadowTLS v3 server checks the ClientHello it reads from one record; restls and JLS were not checked with a cut ClientHello.
+- a value is bad (the error names the key, such as `fragment-opts.length`);
+- `packets` is not `tlshello`. A range of writes (`1-3`), which Xray, ClashFest and SlothClash take, cuts the writes after the ClientHello too;
+- the proxy has no `tls`;
+- `shadow-tls-opts`, `restls-opts` or `jls-opts` sits next to it. A ShadowTLS v3 server checks the ClientHello it reads from one record, and restls and JLS were not checked with a cut ClientHello.
 
 `tfo` and `mptcp` are fine: splitting does not touch the socket.
 
