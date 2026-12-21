@@ -18,6 +18,8 @@ import (
 // of the two, oriented so that above 1 means Citrus is better (Citrus/mihomo
 // for throughput and rates, mihomo/Citrus for CPU and memory). A metric
 // fails when its ratio falls more than the tolerance below the baseline's.
+// With -retry, a gate that failed on ratios alone names the protocols that
+// failed, for the workflow to measure them again and gate on all the runs.
 
 // gateKeys are the metrics the gate compares (see metrics in report.go).
 var gateKeys = []string{
@@ -40,6 +42,7 @@ func cmdGate(args []string) error {
 	write := fs.String("write", "", "write this run's ratios as a new baseline to this file")
 	summary := fs.String("summary", "", "append the markdown table to this file (e.g. $GITHUB_STEP_SUMMARY)")
 	tol := fs.Float64("tolerance", 0, "allowed drop of a ratio below the baseline's (0: the baseline's own, else 0.2)")
+	retry := fs.String("retry", "", "write to this file the protocols whose ratios failed (one line, space-separated); empty when the gate passed or Citrus lacks a value")
 	fs.Parse(args)
 
 	files, err := filepath.Glob(filepath.Join(*dir, "runs", "*.json"))
@@ -104,7 +107,8 @@ func cmdGate(args []string) error {
 	fmt.Fprintf(&md, "### Citrus vs mihomo, ratio against the baseline (fails below %.0f%% of it)\n\n", (1-*tol)*100)
 	md.WriteString("Ratio: Citrus/mihomo for MB/s and conn/s, mihomo/Citrus for CPU and memory; above 1 = Citrus better.\n\n")
 	md.WriteString("| protocol | metric | Citrus | mihomo | ratio | baseline | vs baseline | |\n|---|---|---|---|---|---|---|---|\n")
-	var failed []string
+	var failed, failedProtos []string
+	missing := false // Citrus has no value where mihomo has one: its run failed
 	for _, p := range protos {
 		for _, k := range gateKeys {
 			m := byKey[k]
@@ -133,6 +137,7 @@ func cmdGate(args []string) error {
 				// Citrus produced no number where mihomo did: its run failed
 				row("–", "–", "FAIL (no Citrus value)")
 				failed = append(failed, p+" "+k+": no Citrus value")
+				missing = true
 				continue
 			case !okh:
 				row("–", "–", "skipped (no mihomo value)")
@@ -155,6 +160,9 @@ func cmdGate(args []string) error {
 			if d < -*tol {
 				status = "**FAIL**"
 				failed = append(failed, fmt.Sprintf("%s %s: ratio %.3f, baseline %.3f (%+.0f%%)", p, k, ratio, want, d*100))
+				if !slices.Contains(failedProtos, p) {
+					failedProtos = append(failedProtos, p)
+				}
 			}
 			row(fmt.Sprintf("%.3f", ratio), fmt.Sprintf("%+.0f%%", d*100), status)
 		}
@@ -178,6 +186,15 @@ func cmdGate(args []string) error {
 	}
 	if *write != "" {
 		if err := writeJSON(*write, cur); err != nil {
+			return err
+		}
+	}
+	if *retry != "" {
+		var line string
+		if len(failedProtos) > 0 && !missing {
+			line = strings.Join(failedProtos, " ") + "\n"
+		}
+		if err := os.WriteFile(*retry, []byte(line), 0o644); err != nil {
 			return err
 		}
 	}

@@ -29,15 +29,17 @@ volume), the runtime image `$IMAGE` (`Dockerfile`, alpine with the four
 servers, the clients and the `cmp` tool). On Windows the scripts must have LF
 line endings in the working tree (`sh` in the containers runs them).
 
-Knobs (environment): `REPS` (3), `PROTOS`, `SERVERS` (`xray singbox mihomo
-citrus`), `SKIP` (`server:proto` pairs, default `xray:reality-x25519`), `DUR`
-(measured window per phase, 10s), `RAMP` (unmeasured start of each phase,
-2s), `IDLE` (`1000,5000`), `SERVER_CPUS` (`2,4`), `CLIENT_CPUS` (`6-19`),
-`SINK_CPUS` (`20-27`), `SERVER_MEM` (`2g`), `OUT` (`results/<date>`),
-`PHASES` (`mem,hs,bulk,fixed,lat`), `FP` (client uTLS fingerprint of the
-REALITY runs, `chrome`), `SETTLE` (memory phase: wait before each reading,
-5s), `SKIP_BUILD=1` to reuse the image, `BUILD=host` to build Citrus and
-`cmp` with the host's Go instead of in `golang:1.26.9` (CI).
+Knobs (environment): `REPS` (3), `REP_FROM` (1, the number of the first
+repetition: a run into the `OUT` of an earlier one adds repetitions to its
+`runs/` and writes its environment to `env-rep<REP_FROM>.txt`), `PROTOS`,
+`SERVERS` (`xray singbox mihomo citrus`), `SKIP` (`server:proto` pairs,
+default `xray:reality-x25519`), `DUR` (measured window per phase, 10s), `RAMP`
+(unmeasured start of each phase, 2s), `IDLE` (`1000,5000`), `SERVER_CPUS`
+(`2,4`), `CLIENT_CPUS` (`6-19`), `SINK_CPUS` (`20-27`), `SERVER_MEM` (`2g`),
+`OUT` (`results/<date>`), `PHASES` (`mem,hs,bulk,fixed,lat`), `FP` (client
+uTLS fingerprint of the REALITY runs, `chrome`), `SETTLE` (memory phase: wait
+before each reading, 5s), `SKIP_BUILD=1` to reuse the image, `BUILD=host` to
+build Citrus and `cmp` with the host's Go instead of in `golang:1.26.9` (CI).
 
 Sharing the host: `NAME` (`cmp`: containers `$NAME-server`, `$NAME-client`,
 `$NAME-sink`), `NET` (`citrus-cmp`), `SUBNET` (`10.77.0`, the first three
@@ -174,10 +176,17 @@ of a shared runner drift between runs, so `cmp gate` compares the ratio
 Citrus/mihomo of the same job (oriented so that above 1 is Citrus better:
 mihomo/Citrus for CPU and memory) against `ci/baseline.json`, and fails when a
 ratio falls more than the baseline's `tolerance` (20%) below it, or when
-Citrus has no value where mihomo has one. The table is in the job summary,
-the run (`runs/`, `tables.md`, `ratios.json` with this run's ratios) in the
-`perf-results` artifact. To move the baseline after an intended change, take
-the ratios of a few runs (their `ratios.json`) and commit the lower values.
+Citrus has no value where mihomo has one. A ratio below the gate is measured
+again before the job fails: `cmp gate -retry` names the protocols that failed
+(none when Citrus lacks a value), the job runs two more repetitions of them
+(`REP_FROM=3`, at most two protocols) and gates once more on all the
+repetitions. From 2026-10-30 to 2026-12-03, 5 of 33 nightly gates failed, each
+on one ratio of one protocol (REALITY single-stream upload, Hysteria2 idle
+memory), on code that passed on the other nights. The table is in the job
+summary, the run (`runs/`, `tables.md`, `ratios.json` with this run's ratios)
+in the `perf-results` artifact. To move the baseline after an intended change,
+take the ratios of a few runs (their `ratios.json`) and commit the lower
+values.
 
 ## Caveats
 

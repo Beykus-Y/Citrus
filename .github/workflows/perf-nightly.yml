@@ -5,7 +5,10 @@ name: Perf check
 # Shared runners are noisy, so the gate is the ratio Citrus/mihomo measured
 # here, against the committed baseline (test/bench/compare/ci/baseline.json):
 # the job fails only when a ratio falls more than the baseline's tolerance
-# below it. The table goes to the job summary, the raw results to an artifact.
+# below it. A protocol with such a ratio is measured again in the same job
+# (two more repetitions), and the gate decides on all four: a slow minute of
+# the runner then no longer fails the check, a regression still does. The
+# table goes to the job summary, the raw results to an artifact.
 # Pull requests that touch the harness or this workflow run it on their head.
 on:
   schedule:
@@ -29,13 +32,28 @@ concurrency:
 jobs:
   perf:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
     env:
       CGO_ENABLED: 0
       GOTOOLCHAIN: local
+      # test/bench/compare/run.sh, for the comparison and for the second
+      # measurement in the gate step.
+      # 4 vCPUs: the server gets one, the client (Xray) two, the sink one.
+      BUILD: host
+      SERVERS: mihomo citrus
+      PROTOS: reality trojan ss2022 hy2
+      PHASES: mem,hs,bulk
+      REPS: "2"
+      DUR: 3s
+      RAMP: 1s
+      IDLE: "1000"
+      SETTLE: 2s
+      SERVER_CPUS: "0"
+      CLIENT_CPUS: 1-2
+      SINK_CPUS: "3"
     steps:
       # schedule and workflow_dispatch: dev; pull_request: the PR
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -63,25 +81,13 @@ jobs:
             go-perf-${{ runner.os }}-${{ runner.arch }}-
             go-pr-build-${{ runner.os }}-${{ runner.arch }}-
 
-      - name: Vet the harness
+      - name: Vet and test the harness
         working-directory: test/bench/compare
-        run: go vet ./...
+        run: |
+          go vet ./...
+          go test ./...
 
-      # 4 vCPUs: the server gets one, the client (Xray) two, the sink one.
       - name: Compare Citrus and mihomo
-        env:
-          BUILD: host
-          SERVERS: mihomo citrus
-          PROTOS: reality trojan ss2022 hy2
-          PHASES: mem,hs,bulk
-          REPS: "2"
-          DUR: 3s
-          RAMP: 1s
-          IDLE: "1000"
-          SETTLE: 2s
-          SERVER_CPUS: "0"
-          CLIENT_CPUS: 1-2
-          SINK_CPUS: "3"
         run: |
           echo "CPUs: $(nproc), $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2)"
           if [ "$(nproc)" -lt 4 ]; then
@@ -90,6 +96,13 @@ jobs:
           fi
           OUT="$RUNNER_TEMP/perf" test/bench/compare/run.sh
 
+      # A failed ratio is measured again once: repetitions 3 and 4 of the
+      # protocols that failed, at most two of them (more is not noise), and
+      # the gate decides on all the repetitions. From 2026-10-30 to 2026-12-03
+      # 5 of 33 nightly gates failed, each on one ratio of one protocol
+      # (REALITY single-stream upload or Hysteria2 idle memory), on code that
+      # passed on the other nights. A run of Citrus without a number fails at
+      # once.
       - name: Gate on the Citrus/mihomo ratios
         working-directory: test/bench/compare
         run: |
@@ -101,8 +114,22 @@ jobs:
             echo '```'
             echo
           } >>"$GITHUB_STEP_SUMMARY"
-          go run ./cmd/cmp gate -dir "$RUNNER_TEMP/perf" -baseline ci/baseline.json \
-            -write "$RUNNER_TEMP/perf/ratios.json" -summary "$GITHUB_STEP_SUMMARY"
+          gate() {
+            go run ./cmd/cmp gate -dir "$RUNNER_TEMP/perf" -baseline ci/baseline.json \
+              -write "$RUNNER_TEMP/perf/ratios.json" -summary "$GITHUB_STEP_SUMMARY" "$@"
+          }
+          if gate -retry "$RUNNER_TEMP/perf/retry.txt"; then
+            exit 0
+          fi
+          read -r -a again <"$RUNNER_TEMP/perf/retry.txt" || true
+          if [ "${#again[@]}" -eq 0 ] || [ "${#again[@]}" -gt 2 ]; then
+            exit 1
+          fi
+          echo "Measuring ${again[*]} again (repetitions 3 and 4); the table below decides." |
+            tee -a "$GITHUB_STEP_SUMMARY"
+          echo >>"$GITHUB_STEP_SUMMARY"
+          SKIP_BUILD=1 REP_FROM=3 PROTOS="${again[*]}" OUT="$RUNNER_TEMP/perf" ./run.sh
+          gate
 
       - name: Anomalies
         if: ${{ always() }}
