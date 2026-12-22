@@ -23,6 +23,8 @@ proxies:
     #   tlsrec: [{ from: "-8+s", to: "8+s", count: 2 }]
     # fake: { ttl: 4, prefix: -1, sni: [www.example.com], randomize: true }
     # udp: { ttl: 4, template: quic, quic-only: true }
+    # reject-quic: true      # UDP to port 443 is refused, the browser uses TCP
+    # dns-fallback: true     # a name direct-nameserver has no address for goes to nameserver
 
 proxy-groups:
   - name: youtube
@@ -60,6 +62,9 @@ rules:
 | `udp` | Sends `repeats` (1–16, default 6) low-TTL (`ttl`) datagrams before each of the first `packets` (1–8, default 3) datagrams to a peer; the originals are unchanged. Without `udp` the outbound's UDP is plain DIRECT. |
 | `udp.template` | `zero` (64 zero bytes, default) or `quic`: each burst is a freshly generated QUIC v1 Initial for `udp.sni` (default `www.wikipedia.org`). |
 | `udp.quic-only` | Burst only before datagrams that look like a QUIC client Initial; other UDP passes untouched and does not count towards `packets`. |
+| `udp.stable-binding` | One socket per voice connection. After the RTP IP discovery request Discord may move to another local socket, and through TUN that is a new session with a new source port: the server sees another address, and the burst goes out again. With this key the sessions of one connection (the same application address and process, inbound, route, peer and SSRC in the discovery request) share one socket. Only TUN sessions of a known process (see `find-process-mode`) to a public IPv4 address on port 1024 or above; a session that does not start with a discovery request gets a socket of its own. Sockets, sessions and queues are bounded, and a socket without sessions closes after 90 s. |
+| `reject-quic` | Refuse UDP to port 443 through this outbound, as REJECT does. The browser then gives up QUIC and connects over TCP, where the ClientHello is transformed. |
+| `dns-fallback` | When `direct-nameserver` has no address for a name (an empty answer), ask the config's `nameserver` once more. It helps where the provider's DNS answers blocked names with nothing. A refusal, a server failure and a cancelled request are not retried; without `direct-nameserver` there is nobody else to ask. DIRECT still takes the answer of `direct-nameserver`. |
 | `interface-name`, `routing-mark`, `ip-version` | As for `direct`. |
 
 At least one of `tlsrec`, `split`, `random`, `fake` or `udp` is required. `tfo`, `mptcp` and `dialer-proxy` are refused: with TFO the ClientHello would leave with the SYN, before it could be split. A method the operating system does not implement is a config error that names the system and the reason, never a silent DIRECT.
@@ -77,7 +82,8 @@ The ClientHello that a VLESS, Trojan or AnyTLS proxy sends to its server is cut 
 | `oob`, `oob-byte` | ✓ | ✓ | ✓ | ✓ |
 | `fake` (with `sni`, `randomize`, `from-original`, `offset`, split pieces) | ✓ | ✓ | ✓⁵ | —³ |
 | `fake.auto-ttl` | fallback `ttl` only⁴ | IPv6; IPv4 uses the fallback `ttl`⁴ | IPv6; IPv4 uses the fallback `ttl`⁴ | — |
-| `udp` (with `template`, `sni`, `quic-only`) | ✓ | ✓ | ✓ | ✓ |
+| `udp` (with `template`, `sni`, `quic-only`, `stable-binding`) | ✓ | ✓ | ✓ | ✓ |
+| `reject-quic`, `dns-fallback` | ✓ | ✓ | ✓ | ✓ |
 
 ¹ Windows reports send-queue progress through counters (`SIO_TCP_INFO`), not the queue itself, so a wait can end early.
 
@@ -99,4 +105,46 @@ TTL values such as 4 are examples, not numbers that suit every network: the fake
 
 ## Controller API
 
-`GET /proxies` shows the outbound with `"type": "Desync"` and a `desync` object. It holds the active `strategy` (`static`, the configured options) and the `tcp` options with the defaults filled in (`split-wait`, `split-wait-timeout`, `disorder`, `oob`, `random`, `fake`). Under `fake`, `last-ttl` tells the hop limit the latest fake was sent with and whether `auto-ttl` derived it (`null` before the first fake). With `udp`, the object also has its options and the counters of original and fake datagrams, fake errors and peers. The counters show that datagrams were sent, not that they helped.
+`GET /proxies` shows the outbound with `"type": "Desync"` and a `desync` object. It holds the active `strategy` (`static`, the configured options), the `tcp` options with the defaults filled in (`split-wait`, `split-wait-timeout`, `disorder`, `oob`, `random`, `fake`), `reject-quic`, `dns-fallback` and the `dns-fallbacks` counter: how many names `nameserver` resolved after `direct-nameserver` had no address. Under `fake`, `last-ttl` tells the hop limit the latest fake was sent with and whether `auto-ttl` derived it (`null` before the first fake). With `udp`, the object also has its options and the counters of original and fake datagrams, fake errors and peers. The counters show that datagrams were sent, not that they helped.
+
+For voice calls `udp` has two more fields. `activity` is what the applications' datagrams through the outbound did in the last 2 minutes, per peer (32 at most): the time of the first and the latest datagram each way, packets and bytes, discovery requests and answers, and packets shaped like RTP. It shows whether the voice server still answers. `binding` holds the counters of the `stable-binding` shared sockets (`null` without it). Neither holds payload, SSRCs, local addresses or processes, and the controller's probes are not counted.
+
+## Picking a strategy
+
+A client that picks the strategy for a service itself tests its candidates through the controller. These requests exist only in Citrus.
+
+### Delay test with the cause
+
+`GET /proxies/{name}/delay?url=…&timeout=…&detail=1` works for any proxy and differs from the plain delay test in three ways. On failure `message` names the cause (a connection, TLS or timeout error) instead of "Timeout" and "An error occurred in the delay test". The test stops when the client drops the request. A response with a status outside `expected` is a failure (503), not a delay. Without `detail=1` the answers are the same as in mihomo.
+
+### Transfer test
+
+The delay test passes as soon as the response headers arrive. Some networks let a TLS connection through and stop forwarding the server's data after the first tens of kilobytes, so the connection just freezes. `GET /proxies/{name}/transfer` catches that: it sends GET with ALPN h2 and http/1.1, as a browser does, and reads the body without compression. The test passes when `max-bytes` bytes arrived, or the body ended after at least `min-bytes`, with no pause longer than `stall` between reads.
+
+| Parameter | What it sets |
+| --- | --- |
+| `url` | The address, https only. The certificate is checked against the system roots, redirects are not followed. |
+| `timeout` | The limit of the whole test, 1–60000 ms. |
+| `expected` | The accepted status codes, as in the delay test. |
+| `min-bytes` | How much body is needed when it ends before `max-bytes`, 0–1048576 (default 0). |
+| `max-bytes` | How much to read, 1–1048576 (default 1048576). |
+| `stall` | The longest pause between reads, 100 ms up to `timeout` (default 3000). |
+
+The answer is `{"delay", "elapsed", "bytes", "status", "protocol"}`: milliseconds to the headers and to the end of the read, the bytes read, the HTTP status and version. A failure is a 503 (a 504 when `timeout` ran out) with `{"message", "bytes"}`: how much had arrived. Go code in the same process runs the same test with `route.ProxyTransfer`: the Mikan app for Android serves no controller.
+
+### UDP probe
+
+`POST /proxies/{name}/desync/udp-probe` with `{"target": "address:port"}` tests a UDP strategy on the voice server an application is talking to now. `{name}` is a desync outbound with `udp` that a group holds. `target` is a public address with a port of 1024 or above that an active UDP connection of an application goes to through that group (or one the rules would send to it while the group is on PASS). There are no other fields: the address comes from a live connection, and the core sets the payload and the packet count.
+
+The probe sends the RTP IP discovery request (74 bytes: type 1, length 70, a random SSRC), which starts a Discord voice connection, 12 times 180 ms apart, and counts the answers from that peer with the same SSRC. It stops after three losses in a row. The answer is `{"sent", "received", "maxConsecutiveLoss", "durationMS"}`. One probe runs at a time (a second one gets 429), for 18 s at most. Nothing of a real call is captured or replayed.
+
+### Profile route probe
+
+A group of desync outbounds often sits in front of the rules of a subscription. When no strategy helps, a client can put that group on PASS and let the service follow the subscription's rules. That only makes sense if the subscription sends it through a server and that server works. `POST /proxies/{name}/desync/profile-probe` checks this beforehand and switches nothing. `{name}` is a group that holds a desync outbound. The probe finds where a connection would go with the group on PASS: the rules match in order, as for a real connection, and no group's selection changes. Rule mode only.
+
+The body is one of two:
+
+- `{"urls": ["https://www.youtube.com/generate_204"], "process": "chrome.exe"}`: a HEAD to each URL (1 to 4, https only) through the route found; a 2xx answer passes. `process` is optional: the process name for PROCESS-NAME rules (a path also fills PROCESS-PATH).
+- `{"target": "address:port"}`: the peer of a UDP connection, as in the UDP probe. The same probe runs through the route; it passes with 10 answers of 12 and at most one lost in a row.
+
+The answer is `{"ok", "route", "code", "durationMS"}`, plus `sent`, `received` and `maxConsecutiveLoss` for UDP. `route` is `remote` (through a server), `direct`, `blocked`, `no_udp` or `unavailable`. Only `remote` is tested: a subscription that sends the service directly or blocks it is no reserve. `code` on failure is `reserve_https`, `reserve_udp_loss`, `reserve_socket`, `reserve_<route>`, `endpoint_changed` (the connection to the peer is gone), `profile_unavailable` (not Rule mode, or no route) or `busy` (a UDP probe is running). The name of the route's proxy is not in the answer. Two probes run at a time (a third gets 429), each for 16 s at most.
