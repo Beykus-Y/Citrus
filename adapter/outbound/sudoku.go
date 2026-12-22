@@ -13,6 +13,7 @@ import (
 	N "github.com/metacubex/mihomo/common/net"
 	"github.com/metacubex/mihomo/component/ca"
 	C "github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/log"
 	"github.com/metacubex/mihomo/transport/socks5"
 	"github.com/metacubex/mihomo/transport/sudoku"
 	"github.com/metacubex/mihomo/transport/sudoku/obfs/httpmask"
@@ -49,6 +50,8 @@ type SudokuOption struct {
 	Port               int                    `proxy:"port"`
 	Key                string                 `proxy:"key"`
 	AEADMethod         string                 `proxy:"aead-method,omitempty"`
+	PaddingMin         *int                   `proxy:"padding-min,omitempty"`
+	PaddingMax         *int                   `proxy:"padding-max,omitempty"`
 	PaddingRate        float64                `proxy:"padding-rate,omitempty"` // in [0, 1]
 	TableType          string                 `proxy:"table-type,omitempty"`   // "prefer_ascii", "prefer_entropy", or directional "up_ascii_down_entropy"/"up_entropy_down_ascii"
 	EnablePureDownlink *bool                  `proxy:"enable-pure-downlink,omitempty"`
@@ -182,6 +185,15 @@ func NewSudoku(option SudokuOption) (*Sudoku, error) {
 	if option.Key == "" {
 		return nil, fmt.Errorf("key is required")
 	}
+	// Citrus keeps padding-min and padding-max, read as padding-rate.
+	rate, legacy, err := sudoku.ResolvePaddingRate(option.PaddingRate, option.PaddingMin, option.PaddingMax)
+	if err != nil {
+		return nil, err
+	}
+	if legacy {
+		log.Infoln("[Sudoku] %s: padding-min and padding-max are deprecated, read as padding-rate %v", option.Name, rate)
+	}
+	option.PaddingRate = rate
 	if option.ServerKey != "" {
 		return newSudokuV2(option)
 	}

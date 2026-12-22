@@ -9,12 +9,15 @@ import (
 	LC "github.com/metacubex/mihomo/listener/config"
 	"github.com/metacubex/mihomo/listener/sudoku"
 	"github.com/metacubex/mihomo/log"
+	sudokut "github.com/metacubex/mihomo/transport/sudoku"
 )
 
 type SudokuOption struct {
 	BaseOption
 	Key                    string                 `inbound:"key"`
 	AEADMethod             string                 `inbound:"aead-method,omitempty"`
+	PaddingMin             *int                   `inbound:"padding-min,omitempty"`
+	PaddingMax             *int                   `inbound:"padding-max,omitempty"`
 	TableType              string                 `inbound:"table-type,omitempty"` // "prefer_ascii", "prefer_entropy", or directional "up_ascii_down_entropy"/"up_entropy_down_ascii"
 	HandshakeTimeoutSecond *int                   `inbound:"handshake-timeout,omitempty"`
 	EnablePureDownlink     *bool                  `inbound:"enable-pure-downlink,omitempty"`
@@ -68,13 +71,21 @@ func NewSudoku(options *SudokuOption) (*Sudoku, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Citrus keeps padding-min and padding-max, read as padding-rate.
+	paddingRate, legacy, err := sudokut.ResolvePaddingRate(options.PaddingRate, options.PaddingMin, options.PaddingMax)
+	if err != nil {
+		return nil, fmt.Errorf("sudoku inbound: %w", err)
+	}
+	if legacy {
+		log.Warnln("Sudoku[%s] inbound: padding-min and padding-max are deprecated, read as padding-rate %v; set padding-rate instead", options.NameStr, paddingRate)
+	}
 
 	serverConf := LC.SudokuServer{
 		Enable:                 true,
 		Listen:                 base.RawAddress(),
 		Key:                    options.Key,
 		AEADMethod:             options.AEADMethod,
-		PaddingRate:            options.PaddingRate,
+		PaddingRate:            paddingRate,
 		TableType:              options.TableType,
 		HandshakeTimeoutSecond: options.HandshakeTimeoutSecond,
 		EnablePureDownlink:     options.EnablePureDownlink,
@@ -97,7 +108,7 @@ func NewSudoku(options *SudokuOption) (*Sudoku, error) {
 	serverConf.MuxOption = options.MuxOption.Build()
 	if len(options.Users) > 0 {
 		serverConf.Version = 2
-		serverConf.PaddingRate = options.PaddingRate
+		serverConf.PaddingRate = paddingRate
 		serverConf.UDPMode = options.UDPMode
 		hm := options.HTTPMaskOptions
 		if hm != nil && (hm.Mode != "" || hm.PathRoot != "") {
