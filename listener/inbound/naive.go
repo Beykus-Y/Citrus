@@ -22,6 +22,8 @@ type NaiveOption struct {
 	CongestionController string    `inbound:"congestion-controller,omitempty"`
 	CWND                 int       `inbound:"cwnd,omitempty"`
 	BBRProfile           string    `inbound:"bbr-profile,omitempty"`
+	FallbackPage         string    `inbound:"fallback-page,omitempty"`
+	AllowInsecure        bool      `inbound:"allow-insecure,omitempty"`
 }
 
 func (o NaiveOption) Equal(config C.InboundConfig) bool {
@@ -60,6 +62,8 @@ func NewNaive(options *NaiveOption) (*Naive, error) {
 		CongestionController: options.CongestionController,
 		CWND:                 options.CWND,
 		BBRProfile:           options.BBRProfile,
+		FallbackPage:         options.FallbackPage,
+		AllowInsecure:        options.AllowInsecure,
 	}
 	return &Naive{Base: base, config: options, server: server}, nil
 }

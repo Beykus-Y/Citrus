@@ -15,6 +15,8 @@ type NaiveServer struct {
 	CongestionController string            `yaml:"congestion-controller" json:"congestion-controller,omitempty"`
 	CWND                 int               `yaml:"cwnd" json:"cwnd,omitempty"`
 	BBRProfile           string            `yaml:"bbr-profile" json:"bbr-profile,omitempty"`
+	FallbackPage         string            `yaml:"fallback-page" json:"fallback-page,omitempty"`
+	AllowInsecure        bool              `yaml:"allow-insecure" json:"allow-insecure,omitempty"`
 }
 
 func (c NaiveServer) String() string {

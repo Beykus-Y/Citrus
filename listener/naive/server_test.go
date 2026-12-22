@@ -35,8 +35,9 @@ func (t testTunnel) HandleTCPConn(c net.Conn, m *C.Metadata) {
 
 func testConfig() LC.NaiveServer {
 	return LC.NaiveServer{
-		Listen: "192.0.2.1:0",
-		Users:  map[string]string{"alice": "pass:word"},
+		Listen:        "192.0.2.1:0",
+		Users:         map[string]string{"alice": "pass:word"},
+		AllowInsecure: true, // Citrus: plain HTTP takes allow-insecure
 	}
 }
 
@@ -96,6 +97,8 @@ func TestNaiveInvalidConfig(t *testing.T) {
 		"incomplete key pair": func(c *LC.NaiveServer) { c.Certificate = "server.crt" },
 		"ECH without TLS":     func(c *LC.NaiveServer) { c.EchKey = "ech.pem" },
 		"mTLS without TLS":    func(c *LC.NaiveServer) { c.ClientAuthCert = "client.crt" },
+		// Citrus: plain HTTP without allow-insecure
+		"plain HTTP": func(c *LC.NaiveServer) { c.AllowInsecure = false },
 	} {
 		t.Run(name, func(t *testing.T) {
 			cfg := testConfig()
@@ -144,10 +147,10 @@ func TestNaiveConnectHeaders(t *testing.T) {
 		change func(*http.Request)
 		status int
 	}{
-		{"origin credentials", func(r *http.Request) { r.Header = http.Header{"Authorization": {auth}} }, 407},
-		{"bad password", func(r *http.Request) { r.Header.Set("Proxy-Authorization", basicAuth("alice:wrong")) }, 407},
-		{"malformed credentials", func(r *http.Request) { r.Header.Set("Proxy-Authorization", "Basic !") }, 407},
-		{"duplicate credentials", func(r *http.Request) { r.Header.Add("Proxy-Authorization", auth) }, 407},
+		{"origin credentials", func(r *http.Request) { r.Header = http.Header{"Authorization": {auth}} }, 404},
+		{"bad password", func(r *http.Request) { r.Header.Set("Proxy-Authorization", basicAuth("alice:wrong")) }, 404},
+		{"malformed credentials", func(r *http.Request) { r.Header.Set("Proxy-Authorization", "Basic !") }, 404},
+		{"duplicate credentials", func(r *http.Request) { r.Header.Add("Proxy-Authorization", auth) }, 404},
 		{"unsupported padding", func(r *http.Request) { r.Header.Set("Padding-Type-Request", "7") }, 400},
 		{"invalid port", func(r *http.Request) { r.Host = "target.example:65536" }, 400},
 		{"empty host", func(r *http.Request) { r.Host = ":443" }, 400},
@@ -166,9 +169,8 @@ func TestNaiveConnectHeaders(t *testing.T) {
 			w := httptest.NewRecorder()
 			l.ServeHTTP(w, req)
 			require.Equal(t, tc.status, w.Code)
-			if tc.status == 407 {
-				require.Contains(t, w.Header().Get("Proxy-Authenticate"), "Basic")
-			}
+			// Citrus: nothing tells a probe that a proxy listens here.
+			require.Empty(t, w.Header().Get("Proxy-Authenticate"))
 			if tc.status != 200 {
 				require.Empty(t, w.Header().Get("Padding"))
 				require.Empty(t, w.Header().Get("Padding-Type-Reply"))
