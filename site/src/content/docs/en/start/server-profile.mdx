@@ -66,7 +66,7 @@ A new named volume gets owner 65532 from the image. Give an existing volume or a
 
 ## Egress guard
 
-A VPN user should not be able to reach your server's controller, its local network or the cloud metadata through it. So the users of the server inbounds (`vless`, `trojan`, `shadowsocks`, `snell`, `tuic`, `hysteria2`, `anytls`, `mieru`, `sudoku`, `trusttunnel`, `shadowquic`) cannot reach the server's own network through `DIRECT`. The guard is on by default and refuses:
+A VPN user should not be able to reach your server's controller, its local network or the cloud metadata through it. So the users of the server inbounds (`vless`, `trojan`, `shadowsocks`, `snell`, `tuic`, `hysteria2`, `anytls`, `mieru`, `sudoku`, `trusttunnel`, `naive`, `shadowquic`) cannot reach the server's own network through `DIRECT`. The guard is on by default and refuses:
 
 - loopback, private, link-local, CGNAT (`100.64.0.0/10`), ULA, multicast, unspecified and reserved addresses;
 - the cloud metadata services: `169.254.169.254`, `fd00:ec2::254`, `100.100.100.200`, `192.0.0.192`;

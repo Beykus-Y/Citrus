@@ -98,7 +98,7 @@ var isLocalIP = func(addr netip.Addr) bool {
 func IsServerInbound(t C.Type) bool {
 	switch t {
 	case C.SHADOWSOCKS, C.SNELL, C.VLESS, C.TROJAN, C.TUIC, C.HYSTERIA2,
-		C.ANYTLS, C.MIERU, C.SUDOKU, C.TRUSTTUNNEL, C.SHADOWQUIC:
+		C.ANYTLS, C.MIERU, C.SUDOKU, C.TRUSTTUNNEL, C.NAIVE, C.SHADOWQUIC:
 		return true
 	}
 	return false

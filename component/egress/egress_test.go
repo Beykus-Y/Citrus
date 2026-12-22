@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"slices"
 	"syscall"
 	"testing"
 
@@ -24,12 +25,22 @@ func withOptions(t *testing.T, o Options) {
 func TestForInboundTypes(t *testing.T) {
 	withOptions(t, Options{Enable: true})
 
-	for _, typ := range []C.Type{C.SHADOWSOCKS, C.SNELL, C.VLESS, C.TROJAN, C.TUIC, C.HYSTERIA2,
-		C.ANYTLS, C.MIERU, C.SUDOKU, C.TRUSTTUNNEL, C.SHADOWQUIC} {
+	server := []C.Type{C.SHADOWSOCKS, C.SNELL, C.VLESS, C.TROJAN, C.TUIC, C.HYSTERIA2,
+		C.ANYTLS, C.MIERU, C.SUDOKU, C.TRUSTTUNNEL, C.NAIVE, C.SHADOWQUIC}
+	client := []C.Type{C.HTTP, C.HTTPS, C.SOCKS4, C.SOCKS5, C.REDIR, C.TPROXY, C.TUN, C.TUNNEL, C.INNER}
+	for _, typ := range server {
 		assert.NotNil(t, For(&C.Metadata{Type: typ}), "%s is a server inbound and must be guarded", typ)
 	}
-	for _, typ := range []C.Type{C.HTTP, C.HTTPS, C.SOCKS4, C.SOCKS5, C.REDIR, C.TPROXY, C.TUN, C.TUNNEL, C.INNER} {
+	for _, typ := range client {
 		assert.Nil(t, For(&C.Metadata{Type: typ}), "%s is a client inbound and must stay unguarded", typ)
+	}
+
+	// Upstream adds inbound types before INNER (Naive came in that way): each
+	// one must be put in a list here, and in IsServerInbound if its users are
+	// a server's, or it stays unguarded.
+	for typ := C.HTTP; typ <= C.INNER; typ++ {
+		assert.True(t, slices.Contains(server, typ) != slices.Contains(client, typ),
+			"inbound type %s (%d) must be listed as server or client, exactly once", typ, typ)
 	}
 }
 

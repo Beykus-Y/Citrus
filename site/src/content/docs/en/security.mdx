@@ -41,7 +41,7 @@ Fixes from the reviews of the core and the forks and from the static audits are 
 - UDP through SOCKS5 works only with an open association, bound to its user and port.
 - Changing a user's password or removing the user closes their sessions. Empty user names are refused.
 - UDP sessions are keyed by inbound and user, so one user's rules and limits never apply to another.
-- One sing-mux connection (smux, yamux, h2mux) holds at most 1024 sub-streams, TCP and UDP together. This applies to every inbound that accepts it: Shadowsocks, Trojan, VLESS, Hysteria2, TUIC, ShadowQUIC, Sudoku, AnyTLS, TrustTunnel.
+- One sing-mux connection (smux, yamux, h2mux) holds at most 1024 sub-streams, TCP and UDP together. This applies to every inbound that accepts it: Shadowsocks, Trojan, VLESS, Hysteria2, TUIC, ShadowQUIC, Sudoku, AnyTLS, TrustTunnel, Naive.
   - `mux-option: { max-streams: N }` changes the cap where the inbound has `mux-option`. 0 and negative values mean 1024.
   - A sub-stream over the cap is closed as soon as it is accepted, while the connection and its other sub-streams keep working. A `warning` line is logged at most once a second per connection.
   - A sub-stream that sends no request header within 15 seconds stops waiting for it, and after 20 seconds it is closed and gives its slot back.
@@ -111,7 +111,7 @@ Native clients can keep sending a bearer header during the WebSocket upgrade. Ol
 
 ## Compatibility limitations
 
-- **Sudoku:** the current handshake treats knowledge of the configured `key` as the access secret and does not prove possession of a separate private key. Keep this value secret even when a tool calls it a public key. Such proof needs a protocol change. Compatibility is preserved, and this finding is not claimed fixed.
+- **Sudoku version 1:** the handshake treats knowledge of the configured `key` as the access secret and does not prove possession of a separate private key. Keep this value secret even when a tool calls it a public key. Compatibility is preserved, and this finding is not claimed fixed. Version 2 (`users` on the server, `server-key` on the client) works differently: the client proves it holds its private key, and the server keeps only the users' public keys.
 - **KCPTun:** a default-key warning and resource bounds do not replace a unique secret. The shared legacy key remains available for compatibility, so without an explicit `key` this transport does not have a server-specific secret.
 
 ## Next
