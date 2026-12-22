@@ -66,7 +66,7 @@ docker run -d --name citrus-server --restart unless-stopped \
 
 ## Защита исходящего трафика
 
-Пользователь VPN не должен через ваш сервер добраться до его контроллера, локальной сети или metadata облака. Поэтому пользователи серверных входящих (`vless`, `trojan`, `shadowsocks`, `snell`, `tuic`, `hysteria2`, `anytls`, `mieru`, `sudoku`, `trusttunnel`, `shadowquic`) не могут через `DIRECT` попасть в сеть самого сервера. Защита включена по умолчанию и не пускает:
+Пользователь VPN не должен через ваш сервер добраться до его контроллера, локальной сети или metadata облака. Поэтому пользователи серверных входящих (`vless`, `trojan`, `shadowsocks`, `snell`, `tuic`, `hysteria2`, `anytls`, `mieru`, `sudoku`, `trusttunnel`, `naive`, `shadowquic`) не могут через `DIRECT` попасть в сеть самого сервера. Защита включена по умолчанию и не пускает:
 
 - на loopback, частные, link-local, CGNAT (`100.64.0.0/10`), ULA, multicast, неуказанные и зарезервированные адреса;
 - к metadata облака: `169.254.169.254`, `fd00:ec2::254`, `100.100.100.200`, `192.0.0.192`;
