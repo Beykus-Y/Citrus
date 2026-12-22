@@ -111,7 +111,7 @@ Native clients can keep sending a bearer header during the WebSocket upgrade. Ol
 
 ## Compatibility limitations
 
-- **Sudoku:** the current handshake treats knowledge of the configured `key` as the access secret and does not prove possession of a separate private key. Keep this value secret even when a tool calls it a public key. Such proof needs a protocol change. Compatibility is preserved, and this finding is not claimed fixed.
+- **Sudoku version 1:** the handshake treats knowledge of the configured `key` as the access secret and does not prove possession of a separate private key. Keep this value secret even when a tool calls it a public key. Compatibility is preserved, and this finding is not claimed fixed. Version 2 (`users` on the server, `server-key` on the client) works differently: the client proves it holds its private key, and the server keeps only the users' public keys.
 - **KCPTun:** a default-key warning and resource bounds do not replace a unique secret. The shared legacy key remains available for compatibility, so without an explicit `key` this transport does not have a server-specific secret.
 
 ## Next
