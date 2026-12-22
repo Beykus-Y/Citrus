@@ -160,7 +160,7 @@ func testInboundNaiveTLS(t *testing.T, quic bool) {
 }
 
 func TestInboundNaive_HTTP(t *testing.T) {
-	testInboundNaive(t, inbound.NaiveOption{}, outbound.NaiveOption{Protocol: "http"})
+	testInboundNaive(t, inbound.NaiveOption{AllowInsecure: true}, outbound.NaiveOption{Protocol: "http"})
 }
 
 func TestInboundNaive_H2(t *testing.T) {

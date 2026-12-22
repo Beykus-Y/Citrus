@@ -85,6 +85,7 @@ func TestParseListenerWarnsOfEmptySecrets(t *testing.T) {
 		{"name": "hysteria2-secrets", "type": "hysteria2", "certificate": "cert.pem", "private-key": "key.pem", // read at Listen
 			"users": map[string]any{"has-secret": "secret", "no-secret": ""}},
 		{"name": "shadowquic-secrets", "type": "shadowquic", "jls-upstream": map[string]any{"addr": "example.com:443"}, "users": users},
+		{"name": "naive-secrets", "type": "naive", "allow-insecure": true, "users": users},
 	} {
 		mapping["listen"], mapping["port"] = "127.0.0.1", 0
 		name := mapping["name"].(string)

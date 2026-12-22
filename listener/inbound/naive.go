@@ -6,6 +6,7 @@ import (
 
 	C "github.com/metacubex/mihomo/constant"
 	LC "github.com/metacubex/mihomo/listener/config"
+	"github.com/metacubex/mihomo/listener/inbounduser"
 	"github.com/metacubex/mihomo/listener/naive"
 	"github.com/metacubex/mihomo/log"
 )
@@ -22,6 +23,8 @@ type NaiveOption struct {
 	CongestionController string    `inbound:"congestion-controller,omitempty"`
 	CWND                 int       `inbound:"cwnd,omitempty"`
 	BBRProfile           string    `inbound:"bbr-profile,omitempty"`
+	FallbackPage         string    `inbound:"fallback-page,omitempty"`
+	AllowInsecure        bool      `inbound:"allow-insecure,omitempty"`
 }
 
 func (o NaiveOption) Equal(config C.InboundConfig) bool {
@@ -47,6 +50,8 @@ func NewNaive(options *NaiveOption) (*Naive, error) {
 		}
 		users[user.Username] = user.Password
 	}
+	// Citrus: an empty password is warned of, as on the other inbounds.
+	inbounduser.WarnEmptySecrets(base.Name(), inbounduser.FromMap(users))
 	server := LC.NaiveServer{
 		Enable:               true,
 		Listen:               base.RawAddress(),
@@ -60,6 +65,8 @@ func NewNaive(options *NaiveOption) (*Naive, error) {
 		CongestionController: options.CongestionController,
 		CWND:                 options.CWND,
 		BBRProfile:           options.BBRProfile,
+		FallbackPage:         options.FallbackPage,
+		AllowInsecure:        options.AllowInsecure,
 	}
 	return &Naive{Base: base, config: options, server: server}, nil
 }

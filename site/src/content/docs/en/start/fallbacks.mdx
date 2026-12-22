@@ -98,3 +98,5 @@ When `dest` cannot be reached, the first failure is logged as a warning, then at
 ## fallback-page
 
 `fallback-page` is a static HTML page for ws, grpc and xhttp. It serves requests that are not the inbound's own over the same HTTP server. It and `fallbacks` never serve the same connection. With `fallbacks` set, the transport is plain TCP, where `fallback-page` has no effect. The listener logs a warning when both are set.
+
+The Naive inbound takes `fallback-page` on every transport. The page goes to everything that is not a user's tunnel, a CONNECT without valid credentials included. Without a page such a CONNECT gets a plain 404, not a 407 with `Proxy-Authenticate`, so a scanner cannot tell that the server is a proxy. Naive clients send their credentials up front and do not notice. A client that waits for a 407 before it sends them, such as a browser with this proxy in its settings, cannot connect.

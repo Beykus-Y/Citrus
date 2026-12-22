@@ -47,6 +47,8 @@ type Listener struct {
 	// HTTP/1 CONNECT takes ownership of the socket from http.Server.
 	mu       sync.Mutex
 	hijacked map[net.Conn]struct{}
+
+	site http.Handler // Citrus: what is not a user's tunnel gets (citrus.go)
 }
 
 func New(config LC.NaiveServer, lc C.InboundListenConfig, tunnel C.Tunnel, additions ...inbound.Addition) (sl *Listener, err error) {
@@ -114,6 +116,15 @@ func New(config LC.NaiveServer, lc C.InboundListenConfig, tunnel C.Tunnel, addit
 		tlsConfig.ClientCAs = pool
 	}
 
+	// Citrus: plain HTTP only with allow-insecure, and the site (citrus.go).
+	if err := checkPlaintext(config, tlsConfig.GetCertificate != nil); err != nil {
+		return nil, err
+	}
+	site, err := sitePage(config.FallbackPage)
+	if err != nil {
+		return nil, err
+	}
+
 	// Using sing handler can automatically handle UoT
 	handler, err := sing.NewListenerHandler(sing.ListenerConfig{
 		Tunnel:    tunnel,
@@ -127,6 +138,7 @@ func New(config LC.NaiveServer, lc C.InboundListenConfig, tunnel C.Tunnel, addit
 		config:   config,
 		handler:  handler,
 		hijacked: make(map[net.Conn]struct{}),
+		site:     site,
 	}
 
 	if len(config.Network) == 0 {

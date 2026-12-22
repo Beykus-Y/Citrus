@@ -31,6 +31,21 @@ func (l *Listener) authenticate(r *http.Request) (string, bool) {
 }
 
 func (l *Listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// NaiveProxy fetches the proxy home page before opening a tunnel.
+	// These requests do not carry credentials or select a destination.
+	// Citrus: they get the site, fallback-page or a 404 (citrus.go).
+	if r.Method != http.MethodConnect {
+		l.serveSite(w, r)
+		return
+	}
+	// Citrus: so does a CONNECT without valid credentials, before anything
+	// else about it is answered. Naive clients send them with the request,
+	// so no 407 tells a probe that a proxy listens here.
+	user, ok := l.authenticate(r)
+	if !ok {
+		l.rejectConnect(w, r)
+		return
+	}
 	rc := http.NewResponseController(w)
 	if r.ProtoMajor == 1 && r.ContentLength != 0 {
 		// HTTP/1 tunnel data follows the headers directly. Do not let the
@@ -38,18 +53,6 @@ func (l *Listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Connection", "close")
 		_ = rc.SetReadDeadline(time.Now())
 		w.WriteHeader(http.StatusBadRequest)
-		return
-	}
-	// NaiveProxy fetches the proxy home page before opening a tunnel.
-	// These requests do not carry credentials or select a destination.
-	if r.Method != http.MethodConnect {
-		http.NotFound(w, r)
-		return
-	}
-	user, ok := l.authenticate(r)
-	if !ok {
-		w.Header().Set("Proxy-Authenticate", `Basic realm="Naive"`)
-		w.WriteHeader(http.StatusProxyAuthRequired)
 		return
 	}
 	if r.URL.Scheme != "" || r.URL.Path != "" || r.URL.RawQuery != "" || r.URL.ForceQuery || r.URL.User != nil ||
