@@ -405,11 +405,13 @@ func newV2(config LC.SudokuServer, lc C.InboundListenConfig, tunnel C.Tunnel, ad
 		handleDatagrams(d, tunnel, withUser(user)...)
 	}
 	var web http.Handler
+	var fallbackAddr string // Citrus: where rejectV2 relays
 	if config.Fallback != "" {
 		addr, err := tsudoku.FallbackAddress(config.Fallback)
 		if err != nil {
 			return nil, err
 		}
+		fallbackAddr = addr
 		srv.Fallback = func() (net.Conn, error) { return inner.HandleTcp(tunnel, addr, "") }
 		if !config.DisableHTTPMask {
 			if web, err = tsudoku.FallbackHandler(config.Fallback, srv.Fallback); err != nil {
@@ -432,7 +434,8 @@ func newV2(config LC.SudokuServer, lc C.InboundListenConfig, tunnel C.Tunnel, ad
 	if err != nil {
 		return nil, err
 	}
-	sl := &Listener{listener: l, server: srv, addr: config.Listen}
+	sl := &Listener{listener: l, server: srv, addr: config.Listen, fallback: fallbackAddr}
+	srv.Reject = func(c net.Conn, sent []byte) { sl.rejectV2(c, sent, tunnel) }
 	if !config.DisableHTTPMask {
 		pub, err := session.PublicKey(config.Key)
 		if err != nil {
@@ -452,7 +455,15 @@ func newV2(config LC.SudokuServer, lc C.InboundListenConfig, tunnel C.Tunnel, ad
 		sl.packet = pc
 		go serveUDP(srv, pc)
 	}
-	go srv.Serve(l)
+	go func() {
+		for {
+			c, err := accept.Next(l, sl.closed.Load)
+			if err != nil {
+				return
+			}
+			go srv.ServeConn(c)
+		}
+	}()
 	return sl, nil
 }
 

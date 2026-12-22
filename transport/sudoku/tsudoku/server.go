@@ -33,6 +33,10 @@ type Server struct {
 	// Fallback connects to the service that connections failing the
 	// handshake are relayed to, raw; nil closes them.
 	Fallback func() (net.Conn, error)
+	// Reject, when set, takes the connections that fail the handshake and
+	// are not served as HTTP, with what they sent, in place of the relay to
+	// Fallback (Citrus: the listener bounds its relays there).
+	Reject func(c net.Conn, sent []byte)
 
 	web *conns // HTTP connections, when served
 }
@@ -69,8 +73,16 @@ func NewServer(privateKey string, users []User, paddingRate float64) (*Server, e
 // server on the same port would: this is how httpht arrives.
 func (s *Server) ServeWeb(h http.Handler) {
 	s.web = newConns()
-	go (&http.Server{Handler: h, IdleTimeout: 2 * time.Minute, ErrorLog: quiet}).Serve(s.web)
+	go (&http.Server{Handler: h, IdleTimeout: 2 * time.Minute, ErrorLog: quiet,
+		// Citrus: these are unauthenticated peers, as in other HTTP inbounds.
+		ReadHeaderTimeout: webHeaderTimeout, MaxHeaderBytes: webMaxHeaderBytes}).Serve(s.web)
 }
+
+// The bounds of a request header on the HTTP connections (Citrus).
+const (
+	webHeaderTimeout  = 10 * time.Second
+	webMaxHeaderBytes = 64 << 10
+)
 
 // Close stops serving HTTP connections.
 func (s *Server) Close() error {
@@ -134,6 +146,10 @@ func (s *Server) serveStream(st *mux.Stream, user string) {
 
 // fallback replays what c sent to the fallback and relays the rest.
 func (s *Server) fallback(c net.Conn, sent []byte) {
+	if s.Reject != nil {
+		s.Reject(c, sent)
+		return
+	}
 	if s.Fallback == nil {
 		c.Close()
 		return
