@@ -26,12 +26,12 @@ var (
 
 func sudokuV2Options() (inbound.SudokuOption, outbound.SudokuOption) {
 	return inbound.SudokuOption{
-			Key:   sudokuV2ServerKey,
-			Users: []inbound.SudokuUser{{Key: sudokuV2Credential, Alias: "test"}},
-		}, outbound.SudokuOption{
-			Key:       sudokuV2UserKey,
-			ServerKey: sudokuV2ServerPub,
-		}
+		Key:   sudokuV2ServerKey,
+		Users: []inbound.SudokuUser{{Key: sudokuV2Credential, Alias: "test"}},
+	}, outbound.SudokuOption{
+		Key:       sudokuV2UserKey,
+		ServerKey: sudokuV2ServerPub,
+	}
 }
 
 // testInboundSudokuV2 runs the TCP tests through a version 2 inbound, and
