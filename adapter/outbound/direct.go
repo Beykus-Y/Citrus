@@ -3,6 +3,7 @@ package outbound
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/netip"
 	"runtime"
 
@@ -50,6 +51,21 @@ func (d *Direct) ListenPacketContext(ctx context.Context, metadata *C.Metadata) 
 	if err := d.ResolveUDP(ctx, metadata); err != nil {
 		return nil, err
 	}
+	pc, err := d.listenPacket(ctx, metadata)
+	if err != nil {
+		return nil, err
+	}
+	if guard := egress.For(metadata); guard != nil {
+		// checks every datagram, the first one too: a blocked destination is
+		// dropped like REJECT drops it, and the session lives on for the others
+		// instead of being dialed again for each packet
+		pc = egress.NewPacketConn(pc, guard)
+	}
+	return d.loopBack.NewPacketConn(NewPacketConn(pc, d)), nil
+}
+
+// listenPacket opens the socket of a UDP session to the resolved metadata.
+func (d *Direct) listenPacket(ctx context.Context, metadata *C.Metadata) (net.PacketConn, error) {
 	packetDialer := dialer.NewDialer(d.DialOptions()...)
 	pc, err := packetDialer.ListenPacket(ctx, "udp", "", metadata.AddrPort())
 	if err != nil {
@@ -69,13 +85,7 @@ func (d *Direct) ListenPacketContext(ctx context.Context, metadata *C.Metadata) 
 			}
 		}
 	}
-	if guard := egress.For(metadata); guard != nil {
-		// checks every datagram, the first one too: a blocked destination is
-		// dropped like REJECT drops it, and the session lives on for the others
-		// instead of being dialed again for each packet
-		pc = egress.NewPacketConn(pc, guard)
-	}
-	return d.loopBack.NewPacketConn(NewPacketConn(pc, d)), nil
+	return pc, nil
 }
 
 func (d *Direct) ResolveUDP(ctx context.Context, metadata *C.Metadata) error {

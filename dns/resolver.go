@@ -545,6 +545,12 @@ type Resolvers struct {
 	DirectResolver *Resolver
 }
 
+// Main is the resolver of nameserver, the one DIRECT resolves with when
+// direct-nameserver is not set (resolver.DirectHostResolver is then Main).
+func (rs Resolvers) Main() resolver.Resolver {
+	return rs.Resolver
+}
+
 func (rs Resolvers) ClearCache() {
 	rs.Resolver.ClearCache()
 	rs.ProxyResolver.ClearCache()

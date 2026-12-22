@@ -2,6 +2,7 @@ package route
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/metacubex/mihomo/common/utils"
 	"github.com/metacubex/mihomo/component/profile/cachefile"
 	C "github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/log"
 	"github.com/metacubex/mihomo/tunnel"
 
 	"github.com/metacubex/chi"
@@ -29,6 +31,9 @@ func proxyRouter() http.Handler {
 		r.Use(parseProxyName, findProxyByName)
 		r.Get("/", getProxy)
 		r.Get("/delay", getProxyDelay)
+		r.Get("/transfer", getProxyTransfer)
+		r.Post("/desync/udp-probe", probeDesyncUDP)
+		r.Post("/desync/profile-probe", probeDesyncProfile)
 		r.Put("/", updateProxy)
 		r.Delete("/", unfixedProxy)
 	})
@@ -120,15 +125,49 @@ func getProxyDelay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// detail=1 is for a client that picks a route by these tests: a failure
+	// answers with its cause instead of "Timeout" or "An error occurred in
+	// the delay test", the test ends with the request, and a response outside
+	// expected is a failure, not a latency. Without it the answers are
+	// mihomo's.
+	detail := query.Get("detail") == "1"
+
 	proxy := r.Context().Value(CtxKeyProxy).(C.Proxy)
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond*time.Duration(timeout))
+	parent := context.Background()
+	if detail {
+		parent = r.Context()
+	}
+	ctx, cancel := context.WithTimeout(parent, time.Millisecond*time.Duration(timeout))
 	defer cancel()
 
 	delay, err := proxy.URLTest(ctx, url, expectedStatus)
+	if detail && err == nil && expectedStatus != nil && !proxy.AliveForTestUrl(url) {
+		err = errors.New("the HTTP status did not match expected")
+	}
 	if ctx.Err() != nil {
+		if detail {
+			message := fmt.Sprintf("delay test timed out after %d ms", timeout)
+			if err != nil {
+				message += ": " + err.Error()
+			}
+			log.Debugln("Delay test for %s failed: %s", proxy.Name(), message)
+			render.Status(r, http.StatusGatewayTimeout)
+			render.JSON(w, r, newError(message))
+			return
+		}
 		render.Status(r, http.StatusGatewayTimeout)
 		render.JSON(w, r, ErrRequestTimeout)
+		return
+	}
+
+	if detail && (err != nil || delay == 0) {
+		if err == nil {
+			err = errors.New("delay test returned zero latency")
+		}
+		log.Debugln("Delay test for %s failed: %v", proxy.Name(), err)
+		render.Status(r, http.StatusServiceUnavailable)
+		render.JSON(w, r, newError(err.Error()))
 		return
 	}
 

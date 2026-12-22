@@ -75,6 +75,14 @@ type DesyncOption struct {
 	Random  *DesyncRandomOption `proxy:"random,omitempty"`
 	Fake    *DesyncFakeOption   `proxy:"fake,omitempty"`
 	UDP     *DesyncUDPOption    `proxy:"udp,omitempty"`
+	// DNSFallback resolves a name once more with the default resolver
+	// (nameserver) when direct-nameserver returned no address for it. Only
+	// for this outbound: DIRECT keeps direct-nameserver's answer.
+	DNSFallback bool `proxy:"dns-fallback,omitempty"`
+	// RejectQUIC refuses UDP to port 443 through this outbound, as REJECT
+	// does, so that a browser gives up QUIC and connects over TCP, where the
+	// ClientHello is transformed.
+	RejectQUIC bool `proxy:"reject-quic,omitempty"`
 }
 
 // DesyncRandomOption adds random record and write cuts, drawn per
@@ -129,6 +137,12 @@ type DesyncUDPOption struct {
 	Template string `proxy:"template,omitempty"`  // zero (64 zero bytes, default) or quic (a QUIC v1 Initial)
 	SNI      string `proxy:"sni,omitempty"`       // server name of the quic template
 	QUICOnly bool   `proxy:"quic-only,omitempty"` // burst only before datagrams that look like a QUIC Initial
+	// StableBinding keeps one socket for a voice association that the
+	// application moves to another local socket during the RTP IP discovery
+	// (Discord does): the server keeps seeing one address and port, and the
+	// burst is not sent again. TUN sessions of a known process only, see
+	// desync_binding.go.
+	StableBinding bool `proxy:"stable-binding,omitempty"`
 }
 
 // desyncStrategy picks the TCP transformation of one connection. Options is
@@ -159,6 +173,16 @@ type Desync struct {
 	// lastFakeTTL is the TTL of the latest fake, with desyncAutoTTLFlag when
 	// auto-ttl derived it; 0 until a fake was sent.
 	lastFakeTTL atomic.Int32
+
+	dnsFallback  bool
+	dnsFallbacks atomic.Uint64 // names the default resolver answered after direct-nameserver had none
+	rejectQUIC   bool
+	// With udp: what the applications' datagrams through the outbound did
+	// recently, per peer (desync_activity.go).
+	activity *desyncUDPActivity
+	// With udp.stable-binding: the shared sockets of voice associations
+	// (desync_binding.go).
+	bindings *desyncBindingPool
 }
 
 const desyncAutoTTLFlag = 1 << 8
@@ -183,6 +207,16 @@ func (d *Desync) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn,
 		opts = append(opts, dialer.WithNetDialer(&net.Dialer{Control: desync.ControlAutoTTL}))
 	}
 	c, err := dialer.DialContext(ctx, "tcp", directAddress(metadata), opts...)
+	if d.shouldFallbackDNS(ctx, err) {
+		// The later WithResolver replaces the first; the address filter
+		// checks the addresses of this answer as well.
+		directErr := err
+		c, err = dialer.DialContext(ctx, "tcp", directAddress(metadata), append(opts, dialer.WithResolver(resolver.DefaultResolver))...)
+		if err != nil {
+			return nil, fmt.Errorf("%w (direct-nameserver: %v)", err, directErr)
+		}
+		d.noteDNSFallback(metadata.Host)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -198,8 +232,10 @@ func (d *Desync) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn,
 
 // ListenPacketContext implements C.ProxyAdapter
 func (d *Desync) ListenPacketContext(ctx context.Context, metadata *C.Metadata) (C.PacketConn, error) {
-	if d.udp == nil {
-		return d.Direct.ListenPacketContext(ctx, metadata)
+	if d.rejectQUIC && metadata.DstPort == 443 {
+		// as REJECT, and before any name is resolved: the application
+		// sees no answer to its QUIC Initial and falls back to TCP
+		return NewPacketConn(&nopPacketConn{}, d), nil
 	}
 	if err := d.loopBack.CheckPacketConn(metadata); err != nil {
 		return nil, err
@@ -207,24 +243,113 @@ func (d *Desync) ListenPacketContext(ctx context.Context, metadata *C.Metadata) 
 	if err := d.ResolveUDP(ctx, metadata); err != nil {
 		return nil, err
 	}
-	pc, err := dialer.NewDialer(d.DialOptions()...).ListenPacket(ctx, "udp", "", metadata.AddrPort())
+	guard := egress.For(metadata)
+	if d.bindings != nil && guard == nil {
+		if owner, ok := d.bindingOwner(metadata); ok {
+			return d.listenBound(ctx, metadata, owner)
+		}
+	}
+	pc, err := d.listenPacket(ctx, metadata)
 	if err != nil {
 		return nil, err
 	}
-	// The wrapper owns the socket for its whole lifetime: it changes the
-	// hop limit around the fake datagrams, so nothing may write to the
-	// socket beside it. Peer state lives with the socket and ends with it.
-	wrapped, err := desync.WrapPacketConn(pc, *d.udp)
-	if err != nil {
-		_ = pc.Close()
-		return nil, err
+	var out net.PacketConn = pc
+	if d.udp != nil {
+		// The wrapper owns the socket for its whole lifetime: it changes the
+		// hop limit around the fake datagrams, so nothing may write to the
+		// socket beside it. Peer state lives with the socket and ends with it.
+		wrapped, err := desync.WrapPacketConn(pc, *d.udp)
+		if err != nil {
+			_ = pc.Close()
+			return nil, err
+		}
+		out = &desyncPacketConn{wrapped}
+		if metadata.Type != C.INNER {
+			// the controller's own probes are no application traffic
+			out = &desyncObservedPacketConn{PacketConn: out, activity: d.activity}
+		}
 	}
-	var out net.PacketConn = &desyncPacketConn{wrapped}
-	if guard := egress.For(metadata); guard != nil {
+	if guard != nil {
 		// outside the wrapper, so a blocked peer gets no fake datagrams either
 		out = egress.NewPacketConn(out, guard)
 	}
 	return d.loopBack.NewPacketConn(NewPacketConn(out, d)), nil
+}
+
+// ResolveUDP implements ProxyAdapter: DIRECT's resolution, then the default
+// resolver once with dns-fallback. Packet conns of the outbound call it too,
+// for a datagram to another name.
+func (d *Desync) ResolveUDP(ctx context.Context, metadata *C.Metadata) error {
+	err := d.Direct.ResolveUDP(ctx, metadata)
+	if !d.shouldFallbackDNS(ctx, err) {
+		return err
+	}
+	ip, fallbackErr := resolveIPWithResolver(ctx, metadata.Host, d.prefer, resolver.DefaultResolver)
+	if fallbackErr != nil {
+		return fmt.Errorf("can't resolve ip: %w (direct-nameserver: %v)", fallbackErr, err)
+	}
+	metadata.DstIP = ip
+	d.noteDNSFallback(metadata.Host)
+	return nil
+}
+
+// shouldFallbackDNS reports whether err is direct-nameserver having no
+// address for the name, and dns-fallback may ask the default resolver. A
+// refused or failed lookup, a connect error and a cancelled request stay as
+// they are, and so does everything when direct-nameserver is not set: DIRECT
+// resolves with nameserver then, and asking it again gives the same answer.
+func (d *Desync) shouldFallbackDNS(ctx context.Context, err error) bool {
+	return d.dnsFallback && err != nil && ctx.Err() == nil && directNameserverOwn() &&
+		(errors.Is(err, resolver.ErrIPNotFound) || errors.Is(err, dialer.ErrorNoIpAddress))
+}
+
+// directNameserverOwn reports whether DIRECT resolves with servers of its own
+// (direct-nameserver) rather than with the default resolver.
+func directNameserverOwn() bool {
+	def, direct := resolver.DefaultResolver, resolver.DirectHostResolver
+	if def == nil || direct == nil || def == direct {
+		return false
+	}
+	// The DNS module's set of resolvers is the default resolver; without
+	// direct-nameserver, DIRECT gets its main resolver.
+	if m, ok := def.(interface{ Main() resolver.Resolver }); ok && m.Main() == direct {
+		return false
+	}
+	return true
+}
+
+func (d *Desync) noteDNSFallback(host string) {
+	d.dnsFallbacks.Add(1)
+	log.Debugln("[desync] %s: %s resolved by nameserver, direct-nameserver had no address", d.Name(), host)
+}
+
+// UDPEnabled reports whether the outbound transforms UDP: its datagrams to a
+// peer start with the configured burst.
+func (d *Desync) UDPEnabled() bool { return d.udp != nil }
+
+// Close implements C.ProxyAdapter: it closes the shared sockets of
+// udp.stable-binding and the sessions on them.
+func (d *Desync) Close() error {
+	if d.bindings != nil {
+		return d.bindings.Close()
+	}
+	return nil
+}
+
+// DesyncOf returns the desync outbound behind a, which the parser wraps, or
+// nil when a is another kind of outbound.
+func DesyncOf(a C.ProxyAdapter) *Desync {
+	for a != nil {
+		switch v := a.(type) {
+		case *Desync:
+			return v
+		case *autoCloseProxyAdapter:
+			a = v.ProxyAdapter
+		default:
+			return nil
+		}
+	}
+	return nil
 }
 
 // MarshalJSON implements C.ProxyAdapter
@@ -292,14 +417,21 @@ func (d *Desync) MarshalJSON() ([]byte, error) {
 		if u.Template == desync.UDPTemplateQUICInitial {
 			template = "quic"
 		}
+		var binding any
+		if d.bindings != nil {
+			binding = d.bindings.snapshot()
+		}
 		udp = map[string]any{
-			"ttl":       u.TTL,
-			"repeats":   u.Repeats,
-			"packets":   u.Packets,
-			"template":  template,
-			"sni":       u.SNI,
-			"quic-only": u.QUICOnly,
-			"counters":  u.Counters.Snapshot(),
+			"ttl":            u.TTL,
+			"repeats":        u.Repeats,
+			"packets":        u.Packets,
+			"template":       template,
+			"sni":            u.SNI,
+			"quic-only":      u.QUICOnly,
+			"stable-binding": d.bindings != nil,
+			"counters":       u.Counters.Snapshot(),
+			"activity":       d.activity.snapshot(),
+			"binding":        binding,
 		}
 	}
 	// One key of its own: Proxy.MarshalJSON adds "udp" and others next to it.
@@ -307,9 +439,12 @@ func (d *Desync) MarshalJSON() ([]byte, error) {
 		"type": d.Type().String(),
 		"id":   d.Id(),
 		"desync": map[string]any{
-			"strategy": d.strategy.String(),
-			"tcp":      tcp,
-			"udp":      udp,
+			"strategy":      d.strategy.String(),
+			"tcp":           tcp,
+			"udp":           udp,
+			"dns-fallback":  d.dnsFallback,
+			"dns-fallbacks": d.dnsFallbacks.Load(),
+			"reject-quic":   d.rejectQUIC,
 		},
 	})
 }
@@ -628,7 +763,7 @@ func newDesync(option DesyncOption, caps desync.Capabilities) (*Desync, error) {
 	if !tcp.Enabled() && udp == nil {
 		return nil, errors.New("set at least one of tlsrec, split, random, fake or udp")
 	}
-	return &Desync{
+	d := &Desync{
 		Direct: &Direct{
 			Base: NewBase(BaseOption{
 				Name:         option.Name,
@@ -641,10 +776,19 @@ func newDesync(option DesyncOption, caps desync.Capabilities) (*Desync, error) {
 			}),
 			loopBack: loopback.NewDetector(),
 		},
-		strategy: staticDesyncStrategy{tcp},
-		tcp:      tcp,
-		udp:      udp,
-	}, nil
+		strategy:    staticDesyncStrategy{tcp},
+		tcp:         tcp,
+		udp:         udp,
+		dnsFallback: option.DNSFallback,
+		rejectQUIC:  option.RejectQUIC,
+	}
+	if udp != nil {
+		d.activity = &desyncUDPActivity{}
+		if option.UDP.StableBinding {
+			d.bindings = newDesyncBindingPool()
+		}
+	}
+	return d, nil
 }
 
 // desyncConn is the transformed side of a desync TCP connection.

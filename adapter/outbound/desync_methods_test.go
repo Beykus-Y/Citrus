@@ -485,7 +485,8 @@ func TestDesyncMarshalJSONUDPQUIC(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(raw, &v))
 	assert.JSONEq(t, `{"ttl":5,"repeats":6,"packets":3,"template":"quic","sni":"`+desync.DefaultQUICSNI+`","quic-only":true,
-		"counters":{"packets":0,"fakePackets":0,"fakeErrors":0,"peers":0}}`, string(v.Desync.UDP))
+		"counters":{"packets":0,"fakePackets":0,"fakeErrors":0,"peers":0},
+		"stable-binding":false,"activity":[],"binding":null}`, string(v.Desync.UDP))
 }
 
 // A stream that does not start with a ClientHello is untouched by every
