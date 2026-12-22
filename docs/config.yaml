@@ -3132,6 +3132,9 @@ listeners:
     # 默认仅监听 tcp。tcp 提供 HTTPS（HTTP/2、HTTP/1.1），udp 提供 QUIC（HTTP/3）。
     # 两种传输均自动识别 UoT v1 和 v2。转发 UDP 目标无需额外监听 udp。
     # 仅在可信网络中，可只监听 tcp 并省略证书和私钥以使用明文 HTTP/1.1。
+    #   Citrus: plain HTTP also takes allow-insecure: true (a TLS front on a trusted network);
+    #   the passwords cross the network in clear text
+    # allow-insecure: true
     network: ["tcp", "udp"]
     certificate: ./server.crt # PEM 内容或文件路径
     private-key: ./server.key # PEM 内容或文件路径
@@ -3141,6 +3144,9 @@ listeners:
     # congestion-controller: bbr # 仅适用于 QUIC
     # cwnd: 32
     # bbr-profile: standard
+    # fallback-page: ./page.html # 不是用户隧道的请求（包括凭据无效的 CONNECT）在 "/" 得到此 HTML 页面，其他路径为 404
+    #   Whatever is not a user's tunnel, a CONNECT without valid credentials included, gets this
+    #   HTML page at "/" (404 elsewhere), or a plain 404 without it: no 407 tells a probe that a proxy is here
 
   # 注意，listeners中的tun仅提供给高级用户使用，普通用户应使用顶层配置中的tun
   - name: tun-in-1
