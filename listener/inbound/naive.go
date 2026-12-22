@@ -6,6 +6,7 @@ import (
 
 	C "github.com/metacubex/mihomo/constant"
 	LC "github.com/metacubex/mihomo/listener/config"
+	"github.com/metacubex/mihomo/listener/inbounduser"
 	"github.com/metacubex/mihomo/listener/naive"
 	"github.com/metacubex/mihomo/log"
 )
@@ -49,6 +50,8 @@ func NewNaive(options *NaiveOption) (*Naive, error) {
 		}
 		users[user.Username] = user.Password
 	}
+	// Citrus: an empty password is warned of, as on the other inbounds.
+	inbounduser.WarnEmptySecrets(base.Name(), inbounduser.FromMap(users))
 	server := LC.NaiveServer{
 		Enable:               true,
 		Listen:               base.RawAddress(),
