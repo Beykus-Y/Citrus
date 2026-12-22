@@ -7,6 +7,9 @@ func Tags() (tags []string) {
 	if WithLowMemory {
 		tags = append(tags, "with_low_memory")
 	}
+	if NoNaive {
+		tags = append(tags, "no_naive")
+	}
 	if NoTailscale {
 		tags = append(tags, "no_tailscale")
 	}
