@@ -42,7 +42,7 @@ AmbientCapabilities=
 
 ## Docker
 
-Отдельный `Dockerfile.server` берёт те же артефакты `bin/`, что и основной Dockerfile: `bin/version.txt` и сжатый Linux-бинарник с подходящим именем (см. `docker/file-name.sh`). Готового образа под отдельным тегом нет, его собирают сами. Сборка для текущей платформы:
+Отдельный `Dockerfile.server` берёт те же артефакты `bin/`, что и основной Dockerfile: `bin/version.txt`, `bin/THIRD-PARTY-NOTICES.txt` и сжатый Linux-бинарник с подходящим именем (см. `docker/file-name.sh`). Файл уведомлений вместе с `LICENSE` из репозитория попадает в образ, в `/usr/share/licenses/citrus/`. Готового образа под отдельным тегом нет, его собирают сами. Сборка для текущей платформы:
 
 ```bash
 docker build -f Dockerfile.server -t citrus-server:local .

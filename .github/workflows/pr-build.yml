@@ -70,3 +70,15 @@ jobs:
             echo "::error::build failed for:$failed"
             exit 1
           fi
+
+      # Build writes THIRD-PARTY-NOTICES.txt this way for a release (the same
+      # platforms): a dependency that ships no license file stops it, so the
+      # pull request that brings one in fails here first.
+      - name: Third-party notices
+        run: |
+          go test -count=1 .github/scripts/notices/main.go .github/scripts/notices/main_test.go
+          go run .github/scripts/notices/main.go -name Citrus -tags with_gvisor -cgo android -o "$RUNNER_TEMP/THIRD-PARTY-NOTICES.txt" \
+            -platforms "linux/386 linux/amd64 linux/arm64 linux/arm linux/mips linux/mipsle linux/mips64 linux/mips64le
+              linux/loong64 linux/riscv64 linux/s390x linux/ppc64le darwin/amd64 darwin/arm64
+              windows/386 windows/amd64 windows/arm64 freebsd/386 freebsd/amd64 freebsd/arm64
+              android/386 android/amd64 android/arm android/arm64"

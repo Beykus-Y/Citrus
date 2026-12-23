@@ -11,16 +11,18 @@ cleanup() {
   docker rm -f "$name" >/dev/null 2>&1 || true
   docker volume rm "$name" >/dev/null 2>&1 || true
   docker image rm "$image" >/dev/null 2>&1 || true
-  rm -f "$work/Dockerfile.server" "$work/config.yaml" "$work/anonymous-response" "$work/docker/file-name.sh" \
-    "$work/docker/server-config.yaml" "$work/bin/version.txt" \
-    "$work/bin/citrus-linux-amd64-v1-profile-test.gz"
+  rm -f "$work/Dockerfile.server" "$work/LICENSE" "$work/config.yaml" "$work/anonymous-response" \
+    "$work/docker/file-name.sh" "$work/docker/server-config.yaml" "$work/bin/version.txt" \
+    "$work/bin/THIRD-PARTY-NOTICES.txt" "$work/bin/citrus-linux-amd64-v1-profile-test.gz"
   rmdir "$work/bin" "$work/docker" "$work"
 }
 trap cleanup EXIT
 mkdir "$work/bin" "$work/docker"
-cp "$root/Dockerfile.server" "$work/"
+cp "$root/Dockerfile.server" "$root/LICENSE" "$work/"
 cp "$root/docker/file-name.sh" "$root/docker/server-config.yaml" "$work/docker/"
 printf 'profile-test\n' > "$work/bin/version.txt"
+# The release's notices come from the build workflow; the image only has to carry them.
+printf 'profile-test notices\n' > "$work/bin/THIRD-PARTY-NOTICES.txt"
 gzip -c "$binary" > "$work/bin/citrus-linux-amd64-v1-profile-test.gz"
 context=$work
 # Also usable from Git Bash on a Windows Docker Desktop host.
@@ -59,6 +61,10 @@ docker exec "$name" sh -ec '
   test ! -e /dev/net/tun
   ! command -v iptables
   touch /var/lib/citrus/profile-state
+  for f in LICENSE THIRD-PARTY-NOTICES.txt; do
+    test -r "/usr/share/licenses/citrus/$f"
+    test -s "/usr/share/licenses/citrus/$f"
+  done
 '
 docker exec -d "$name" sh -ec '
   printf "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 25\r\n\r\ncitrus-server-profile-ok\n" | nc -l -p 18081 -w 30 > /tmp/origin-request
@@ -76,4 +82,4 @@ test "${result:-}" = citrus-server-profile-ok
 status=$(curl --silent --max-time 2 --output "$context/anonymous-response" --write-out '%{http_code}' \
   --noproxy '' --proxy "$proxy" http://127.0.0.1:18081/)
 test "$status" = 407
-echo 'Server profile: non-root, zero capabilities, read-only root, writable state, authenticated TCP relay passed.'
+echo 'Server profile: non-root, zero capabilities, read-only root, writable state, license files, authenticated TCP relay passed.'

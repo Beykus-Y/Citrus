@@ -1,0 +1,8 @@
+The core embeds ca-certificates.crt from this directory: the root
+certificates of the Mozilla CA Certificate Program. Mozilla publishes them
+in certdata.txt of NSS under the Mozilla Public License, v. 2.0
+(https://mozilla.org/MPL/2.0/). The Citrus source keeps curl's extract of
+that file (https://curl.se/docs/caextract.html, refreshed with
+update-ca-bundle.sh), and the bundle is its own source form. certdata.txt
+is at
+https://raw.githubusercontent.com/mozilla-firefox/firefox/refs/heads/release/security/nss/lib/ckfw/builtins/certdata.txt
