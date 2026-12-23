@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -116,8 +117,8 @@ func main() {}
 
 func TestRun(t *testing.T) {
 	dir := program(t, "Copyright dep\n\nPermission granted.\n")
-	out := filepath.Join(t.TempDir(), "notices", "THIRD-PARTY-NOTICES.txt")
-	err := run(options{dir: dir, platforms: "linux/amd64, windows/arm64", exclude: "example.com/own", name: "Prog", out: out})
+	out := filepath.Join(t.TempDir(), "THIRD-PARTY-NOTICES.txt")
+	err := run(context.Background(), options{dir: dir, platforms: "linux/amd64, windows/arm64", exclude: "example.com/own", name: "Prog", out: out})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +154,7 @@ func TestRunWithoutLicense(t *testing.T) {
 	if err := os.Remove(filepath.Join(dir, "dep", "sub", "LICENSE-BSD")); err != nil {
 		t.Fatal(err)
 	}
-	err := run(options{dir: dir, exclude: "example.com/own", out: filepath.Join(t.TempDir(), "n.txt")})
+	err := run(context.Background(), options{dir: dir, exclude: "example.com/own", out: filepath.Join(t.TempDir(), "n.txt")})
 	if err == nil || !strings.Contains(err.Error(), "no license file in:\n  example.com/dep v0.0.0") {
 		t.Fatalf("err = %v, want a module without a license file", err)
 	}
