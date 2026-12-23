@@ -75,7 +75,9 @@ func write(t *testing.T, path, text string) {
 
 // program writes a main module that uses example.com/dep (a local
 // directory with a package under a license of its own) and example.com/own
-// (excluded as part of the program), and returns its directory.
+// (excluded as part of the program), and returns its directory. Both of the
+// program's own modules have a directory with code under a license of its
+// own.
 func program(t *testing.T, depLicense string) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -97,6 +99,7 @@ replace example.com/own => ./own
 import (
 	_ "example.com/dep/sub"
 	_ "example.com/own"
+	_ "example.com/prog/internal/copied"
 )
 
 func main() {}
@@ -111,7 +114,15 @@ func main() {}
 		write(t, filepath.Join(dir, "dep", "LICENSE"), depLicense)
 	}
 	write(t, filepath.Join(dir, "own", "go.mod"), "module example.com/own\n\ngo 1.21\n")
-	write(t, filepath.Join(dir, "own", "own.go"), "package own\n")
+	write(t, filepath.Join(dir, "own", "own.go"), "package own\n\nimport _ \"example.com/own/sub\"\n")
+	write(t, filepath.Join(dir, "own", "LICENSE"), "the program's own license\n")
+	write(t, filepath.Join(dir, "own", "sub", "sub.go"), "package sub\n")
+	write(t, filepath.Join(dir, "own", "sub", "NOTICE"), "Notice of sub\n")
+	write(t, filepath.Join(dir, "LICENSE"), "the program's own license\n")
+	write(t, filepath.Join(dir, "internal", "copied", "copied.go"), "package copied\n")
+	write(t, filepath.Join(dir, "internal", "copied", "LICENSE.md"), "Copyright copied\n")
+	write(t, filepath.Join(dir, "internal", "unused", "unused.go"), "package unused\n")
+	write(t, filepath.Join(dir, "internal", "unused", "LICENSE"), "not used by the program\n")
 	return dir
 }
 
@@ -135,12 +146,16 @@ func TestRun(t *testing.T) {
 		"Redistribution and use in source and binary forms", // the Go license
 		"\n--- LICENSE ---\n\nCopyright dep\n\nPermission granted.\n",
 		"\n--- sub/LICENSE-BSD ---\n\nCopyright sub\n",
+		"\nThese directories of the source of Prog come with license or notice\nfiles of their own, which follow too:\n\n" +
+			"example.com/own/sub\nexample.com/prog/internal/copied\n",
+		"\nexample.com/own/sub, in the source of Prog\n" + rule + "\n\n--- NOTICE ---\n\nNotice of sub\n",
+		"\nexample.com/prog/internal/copied, in the source of Prog\n" + rule + "\n\n--- LICENSE.md ---\n\nCopyright copied\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the notices lack %q:\n%s", want, got)
 		}
 	}
-	for _, unwanted := range []string{"example.com/own", "not used by the program", "package dep", "Source: ", "\r"} {
+	for _, unwanted := range []string{"example.com/own v", "example.com/prog v", "the program's own license", "not used by the program", "package dep", "Source: ", "\r"} {
 		if strings.Contains(got, unwanted) {
 			t.Errorf("the notices have %q:\n%s", unwanted, got)
 		}
