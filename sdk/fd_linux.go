@@ -5,10 +5,10 @@ package sdk
 import (
 	"errors"
 	"fmt"
-	"os"
 	"runtime"
 	"sync"
 
+	LC "github.com/metacubex/mihomo/listener/config"
 	"github.com/metacubex/sing-tun"
 	"golang.org/x/sys/unix"
 )
@@ -46,23 +46,55 @@ func newFDDevice(fd int32) (tun.Tun, error) {
 		}
 	} else {
 		f := ifr.Uint16()
-		if f&unix.IFF_TUN == 0 || f&unix.IFF_NO_PI == 0 {
+		if f&unix.IFF_TUN == 0 || f&unix.IFF_NO_PI == 0 || f&unix.IFF_VNET_HDR != 0 {
 			_ = unix.Close(dup)
-			return nil, errors.New("expected raw IP TUN, without packet-info header")
+			return nil, errors.New("expected raw IP TUN, without packet-info or virtio header")
 		}
 	}
-	return &fdDevice{File: os.NewFile(uintptr(dup), "citrus-host-tun")}, nil
+	// Keep the existing LinuxTUN interface. Mipstack recognizes native
+	// kernel TUN devices and handles RX checksum offload accordingly. An
+	// ordinary os.File/io.ReadWriter loses this distinction and could drop
+	// otherwise valid traffic whose checksum was not filled by the kernel.
+	// sing-tun's native external-FD path adopts dup without creating or
+	// configuring an OS interface; DNSModeDisabled prevents DNS mutations.
+	native, err := tun.New(tun.Options{FileDescriptor: dup, DNSMode: tun.DNSModeDisabled})
+	if err != nil {
+		_ = unix.Close(dup)
+		return nil, fmt.Errorf("open supplied TUN: %w", err)
+	}
+	device, ok := native.(tun.LinuxTUN)
+	if !ok {
+		_ = native.Close()
+		return nil, errors.New("native TUN does not implement LinuxTUN")
+	}
+	return &fdDevice{LinuxTUN: device}, nil
 }
 
 // NewWithDevice consumes the descriptor and may close on an early failure;
 // make repeated Close harmless, including cleanup in Start's error path.
 type fdDevice struct {
-	*os.File
+	tun.LinuxTUN
 	once sync.Once
 	err  error
 }
 
 func (d *fdDevice) Close() error {
-	d.once.Do(func() { d.err = d.File.Close() })
+	d.once.Do(func() { d.err = d.LinuxTUN.Close() })
 	return d.err
 }
+
+// The borrowed FD is configured by the host. Dynamic route sets cannot be
+// synchronized to a VpnService from this API; reject rather than pretend
+// they were installed. Static address/route options are host-owned.
+func (d *fdDevice) configureTun(o *LC.Tun) error {
+	if len(o.RouteAddressSet)+len(o.RouteExcludeAddressSet) > 0 {
+		return errors.New("the platform TUN requires static host routes; route-address-set is unsupported")
+	}
+	if o.MTU == 0 {
+		o.MTU = 1500
+	}
+	o.DNSMode = "disabled"
+	return nil
+}
+
+var _ tun.LinuxTUN = (*fdDevice)(nil)

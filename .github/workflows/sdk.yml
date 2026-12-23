@@ -169,8 +169,6 @@ jobs:
           xcodebuild -version
       - name: Build XCFramework and validate architecture / example compilation
         run: |
-          bash scripts/sdk/install-gomobile.sh
-          export PATH="$(go env GOPATH)/bin:$PATH"
           export CITRUS_VERSION="$(bash scripts/sdk/version.sh)"
           export CITRUS_SDK_VERSION="$CITRUS_VERSION"
           bash scripts/sdk/build-ios.sh

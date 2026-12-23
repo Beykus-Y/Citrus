@@ -60,7 +60,7 @@ func (d *packetDevice) configureTun(o *LC.Tun) error {
 	if len(o.RouteAddressSet) > 0 || len(o.RouteExcludeAddressSet) > 0 {
 		return errors.New("packet flow requires static OS routes; route-address-set is unsupported")
 	}
-	if len(o.IncludeInterface)+len(o.ExcludeInterface)+len(o.IncludeUID)+len(o.ExcludeUID)+len(o.IncludeUIDRange)+len(o.ExcludeUIDRange)+len(o.IncludeSrcPort)+len(o.ExcludeSrcPort)+len(o.IncludeSrcPortRange)+len(o.ExcludeSrcPortRange)+len(o.IncludeDstPort)+len(o.ExcludeDstPort)+len(o.IncludeDstPortRange)+len(o.ExcludeDstPortRange)+len(o.IncludeAndroidUser)+len(o.IncludePackage)+len(o.ExcludePackage)+len(o.IncludeMACAddress)+len(o.ExcludeMACAddress) > 0 {
+	if len(o.IncludeInterface)+len(o.ExcludeInterface)+len(o.IncludeUID)+len(o.ExcludeUID)+len(o.IncludeUIDRange)+len(o.ExcludeUIDRange)+len(o.ExcludeSrcPort)+len(o.ExcludeSrcPortRange)+len(o.ExcludeDstPort)+len(o.ExcludeDstPortRange)+len(o.IncludeAndroidUser)+len(o.IncludePackage)+len(o.ExcludePackage)+len(o.IncludeMACAddress)+len(o.ExcludeMACAddress) > 0 {
 		return errors.New("packet flow does not support platform-specific OS route filters")
 	}
 	o.AutoRoute = false
@@ -122,11 +122,31 @@ func (d *packetDevice) configureTun(o *LC.Tun) error {
 			settings.IncludedRoutes = append(settings.IncludedRoutes, netip.MustParsePrefix("::/0"))
 		}
 	}
+	for _, prefix := range settings.IPv4 {
+		if !prefix.Addr().Is4() {
+			return fmt.Errorf("invalid IPv4 tunnel prefix %s", prefix)
+		}
+	}
+	for _, prefix := range settings.IPv6 {
+		if !prefix.Addr().Is6() || prefix.Addr().Is4In6() {
+			return fmt.Errorf("invalid IPv6 tunnel prefix %s", prefix)
+		}
+	}
 	for _, prefix := range append(append([]netip.Prefix{}, settings.IPv4...), settings.IPv6...) {
 		if !prefix.IsValid() || !prefix.Contains(prefix.Addr().Next()) {
 			return fmt.Errorf("no DNS address in tunnel prefix %s", prefix)
 		}
 		dns := prefix.Addr().Next()
+		if prefix.Addr().Is4() && prefix.Bits() < 31 {
+			network := prefix.Masked().Addr().As4()
+			broadcast := network
+			for i := prefix.Bits(); i < 32; i++ {
+				broadcast[i/8] |= byte(1 << (7 - i%8))
+			}
+			if prefix.Addr().As4() == network || dns.As4() == broadcast {
+				return fmt.Errorf("IPv4 tunnel prefix has no usable host and DNS addresses: %s", prefix)
+			}
+		}
 		for _, exclude := range settings.ExcludedRoutes {
 			if exclude.Contains(dns) {
 				return fmt.Errorf("tunnel DNS address %s is excluded by OS route", dns)
@@ -155,18 +175,41 @@ func StartPacketFlow(yaml string) (*PacketFlow, error) {
 }
 
 // Settings returns the exact, immutable JSON network settings for the host.
-func (p *PacketFlow) Settings() string { return p.device.settings }
+func (p *PacketFlow) Settings() string {
+	if p == nil || p.device == nil {
+		return ""
+	}
+	return p.device.settings
+}
 
 // PushBatch supplies up to 64 raw IP packets. Wire format: repeated unsigned
 // 16-bit big-endian byte count followed by that many raw IP bytes.
 // It returns the accepted count. It never waits for space in the input queue.
-func (p *PacketFlow) PushBatch(frames []byte) int32 { return p.device.PushBatch(frames) }
+func (p *PacketFlow) PushBatch(frames []byte) int32 {
+	if p == nil || p.device == nil {
+		return 0
+	}
+	return p.device.PushBatch(frames)
+}
 
 // ReadBatch waits for one or more raw IP packets to send to the OS.
 // maxPackets must be between 1 and 64. Use a worker queue, not the UI thread.
 func (p *PacketFlow) ReadBatch(maxPackets int32) ([]byte, error) {
+	if p == nil || p.device == nil {
+		return nil, errors.New("uninitialized packet flow handle")
+	}
 	return p.device.ReadBatch(maxPackets)
 }
 
-func (p *PacketFlow) IngressDropped() int64 { return p.device.IngressDropped() }
-func (p *PacketFlow) EgressDropped() int64  { return p.device.EgressDropped() }
+func (p *PacketFlow) IngressDropped() int64 {
+	if p == nil || p.device == nil {
+		return 0
+	}
+	return p.device.IngressDropped()
+}
+func (p *PacketFlow) EgressDropped() int64 {
+	if p == nil || p.device == nil {
+		return 0
+	}
+	return p.device.EgressDropped()
+}

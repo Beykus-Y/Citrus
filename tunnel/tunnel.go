@@ -491,7 +491,8 @@ func processUDP(queue chan C.PacketAdapter) {
 }
 
 func handleUDPConn(packet C.PacketAdapter) {
-	if !isHandle(packet.Metadata().Type) {
+	embedded := embeddedFlows.Load()
+	if embedded.context().Err() != nil || !isHandle(packet.Metadata().Type) {
 		packet.Drop()
 		return
 	}
@@ -547,7 +548,7 @@ func handleUDPConn(packet C.PacketAdapter) {
 			}
 
 			dialMetadata := metadata.Pure()
-			ctx, cancel := context.WithTimeout(context.Background(), C.DefaultUDPTimeout)
+			ctx, cancel := context.WithTimeout(embedded.context(), C.DefaultUDPTimeout)
 			defer cancel()
 			rawPc, err := retry(ctx, func(ctx context.Context) (C.PacketConn, error) {
 				return proxy.ListenPacketContext(ctx, dialMetadata)
@@ -560,7 +561,14 @@ func handleUDPConn(packet C.PacketAdapter) {
 			}
 			logMetadata(metadata, rule, rawPc)
 
-			pc := statistic.NewUDPTrackerAdmitted(rawPc, statistic.DefaultManager, metadata, rule, 0, 0, admission)
+			var pc C.PacketConn
+			if !embedded.admitTracker(func() {
+				pc = statistic.NewUDPTrackerAdmitted(rawPc, statistic.DefaultManager, metadata, rule, 0, 0, admission)
+			}) {
+				_ = rawPc.Close()
+				admission.Release()
+				return nil, nil, context.Canceled
+			}
 			if !session.attach(pc, metadata) {
 				_ = pc.Close()
 				return nil, nil, errUDPSessionClosed
@@ -637,16 +645,18 @@ func protocolVerdict(metadata *C.Metadata) bool {
 }
 
 func handleTCPConn(connCtx C.ConnContext) {
-	if !isHandle(connCtx.Metadata().Type) {
+	embedded := embeddedFlows.Load()
+	if !isHandle(connCtx.Metadata().Type) || !embedded.register(connCtx.Conn()) {
 		_ = connCtx.Conn().Close()
 		return
 	}
 
 	defer func(conn net.Conn) {
+		embedded.unregister(conn)
 		_ = conn.Close()
 	}(connCtx.Conn())
 
-	remoteConn, cancel := dialTCPConn(connCtx)
+	remoteConn, cancel := dialTCPConn(connCtx, embedded)
 	if remoteConn == nil {
 		return
 	}
@@ -670,7 +680,7 @@ func handleTCPConn(connCtx C.ConnContext) {
 // instead of 8 KiB.
 //
 //go:noinline
-func dialTCPConn(connCtx C.ConnContext) (C.Conn, context.CancelFunc) {
+func dialTCPConn(connCtx C.ConnContext, embedded *embeddedFlowRun) (C.Conn, context.CancelFunc) {
 	metadata := connCtx.Metadata()
 	if !metadata.Valid() {
 		log.Warnln("[Metadata] not valid: %#v", metadata)
@@ -751,7 +761,7 @@ func dialTCPConn(connCtx C.ConnContext) (C.Conn, context.CancelFunc) {
 	var peekBytes []byte
 	var peekLen int
 
-	ctx, cancel := tcpConnectContext(context.Background())
+	ctx, cancel := tcpConnectContext(embedded.context())
 	remoteConn, err := retry(ctx, func(ctx context.Context) (remoteConn C.Conn, err error) {
 		remoteConn, err = proxy.DialContext(ctx, dialMetadata)
 		if err != nil {
@@ -792,8 +802,14 @@ func dialTCPConn(connCtx C.ConnContext) (C.Conn, context.CancelFunc) {
 	}
 	logMetadata(metadata, rule, remoteConn)
 
-	remoteConn = statistic.NewTCPTrackerAdmitted(remoteConn, statistic.DefaultManager, metadata, rule, int64(peekLen), 0, admission)
-	tracked = true
+	if !embedded.admitTracker(func() {
+		remoteConn = statistic.NewTCPTrackerAdmitted(remoteConn, statistic.DefaultManager, metadata, rule, int64(peekLen), 0, admission)
+		tracked = true
+	}) {
+		_ = remoteConn.Close()
+		cancel()
+		return nil, nil
+	}
 
 	if peeking {
 		_ = conn.SetReadDeadline(time.Now()) // stop unfinished peek

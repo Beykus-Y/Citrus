@@ -48,6 +48,7 @@ type Listener struct {
 
 	tunIf    tun.Tun
 	tunStack tun.Stack
+	cancel   context.CancelFunc
 
 	networkUpdateMonitor    tun.NetworkUpdateMonitor
 	defaultInterfaceMonitor tun.DefaultInterfaceMonitor
@@ -172,7 +173,7 @@ func newListener(options LC.Tun, tunnel C.Tunnel, device tun.Tun, additions ...i
 	if options.AutoRedirect && !options.AutoRoute {
 		return nil, E.New("`auto-route` is required by `auto-redirect`")
 	}
-	ctx := context.TODO()
+	var ctx context.Context = context.TODO()
 	rpTunnel := tunnel.(P.Tunnel)
 	if options.GSOMaxSize == 0 {
 		options.GSOMaxSize = 65536
@@ -360,6 +361,9 @@ func newListener(options LC.Tun, tunnel C.Tunnel, device tun.Tun, additions ...i
 		options: options,
 		handler: handler,
 		tunName: tunName,
+	}
+	if device != nil {
+		ctx, l.cancel = context.WithCancel(ctx)
 	}
 	created := l
 	defer func() {
@@ -729,6 +733,9 @@ func parseRange[T constraints.Integer](uidRanges []ranges.Range[T], rangeList []
 
 func (l *Listener) Close() error {
 	l.closed = true
+	if l.cancel != nil {
+		l.cancel()
+	}
 	resolver.RemoveSystemDnsBlacklist(l.dnsServerIp...)
 	if l.autoRedirectOutputMark != 0 {
 		dialer.DefaultRoutingMark.CompareAndSwap(l.autoRedirectOutputMark, 0)

@@ -6,7 +6,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 [[ "$(uname -s)" == Darwin ]] || { echo "iOS SDK requires macOS and Xcode" >&2; exit 1; }
 xcodebuild -version
 ROOT="$PWD"
-version="${CITRUS_SDK_VERSION:-$(git describe --tags --always)}"
+version="${CITRUS_SDK_VERSION:-$(bash "$ROOT/scripts/sdk/version.sh")}"
 commit="$(git rev-parse HEAD)"
 buildtime="$(git log -1 --format=%cI)"
 out="$ROOT/dist/ios"
@@ -62,6 +62,8 @@ for info in root.glob("*/Citrus.framework/Info.plist"):
     with info.open("wb") as f: plistlib.dump(data,f)
 PY
 printf 'version=%s\ncommit=%s\n' "$version" "$commit" > "$out/VERSION.txt"
+printf '%s\n' "$version" > "$out/VERSION"
+printf '%s\n' "$commit" > "$out/SOURCE-COMMIT"
 # These are link/compile checks, not claims that a provisioned VPN has run.
 for sdk in iphonesimulator iphoneos; do
     xcodebuild -project examples/ios/CitrusDemo.xcodeproj -scheme CitrusDemo \

@@ -95,3 +95,14 @@ sing-tun handler. The first uses explicit FD ownership and duplication, while
 the second pairs host socket marking with route ownership. This SDK implements
 its own binder-facing lifecycle and borrowed descriptor contract using the
 shared raw packet device API, not code imported from either app.
+
+Static address/route settings (including application inclusion/exclusion)
+are host-owned; the SDK does not install Android routes. Dynamic route sets
+are rejected for a borrowed TUN. Explicit `Stop` followed by
+`setSocketProtector(null)` releases the service callback; the callback stays
+installed between Stop and a potential Restart unless the host clears it.
+Validation only runs while stopped, because the upstream parser temporarily
+changes process-global defaults. Live `UpdateConfig` suspends new intake
+while parsing; it follows the core's normal reload semantics, not an atomic
+per-connection snapshot. An actual runtime bind/provider failure stops the
+core, and the host must stop/reconfigure its VPN interface.

@@ -208,6 +208,10 @@ func startWithDevice(yaml string, device tun.Tun, open func(LC.Tun, C.Tunnel, tu
 		_ = device.Close()
 		return errors.New("Citrus already running")
 	}
+	if runtime.GOOS == "android" && protector == nil {
+		_ = device.Close()
+		return errors.New("Android VPN requires SetSocketProtector before starting packet flow")
+	}
 	cfg, err := parseConfig(yaml)
 	if err != nil {
 		_ = device.Close()
@@ -295,6 +299,7 @@ func startLocked(cfg *config.Config, device tun.Tun, open func(LC.Tun, C.Tunnel,
 	startLogCapture()
 	statistic.DefaultManager.ResetStatistic()
 	configActive = cfg
+	tunnel.BeginEmbeddedFlows()
 	if err := applyLocked(cfg); err != nil {
 		if device != nil {
 			_ = device.Close()
@@ -420,6 +425,7 @@ func stopLocked() error {
 	}
 	// Stop intake before closing any tracked connection or provider.
 	tunnel.OnSuspend()
+	tunnel.EndEmbeddedFlows()
 	var errs []error
 	if activeTun != nil {
 		errs = append(errs, activeTun.Close())
@@ -441,9 +447,13 @@ func ResetNetwork() error {
 	if err := requireRunning(); err != nil {
 		return err
 	}
+	tunnel.OnSuspend()
+	tunnel.EndEmbeddedFlows()
 	iface.FlushCache()
 	resolver.ResetConnection()
 	statistic.DefaultManager.Range(func(c statistic.Tracker) bool { _ = c.Close(); return true })
+	tunnel.BeginEmbeddedFlows()
+	tunnel.OnRunning()
 	return nil
 }
 

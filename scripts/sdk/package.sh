@@ -11,10 +11,18 @@ test -d "$out"
 export GOTOOLCHAIN=local
 cp LICENSE "$out/LICENSE"
 cp docs/sdk/README.en.md docs/sdk/README.ru.md "$out/"
-bash scripts/sdk/version.sh >"$out/VERSION"
-git rev-parse HEAD >"$out/SOURCE-COMMIT"
-printf 'Corresponding source: https://github.com/%s/tree/%s\nBuild scripts: scripts/sdk/\nModule/dependency pins: go.mod, go.sum, .github/go-toolchains.txt\n' \
-    "${GITHUB_REPOSITORY:-getmikan/Citrus}" "$(git rev-parse HEAD)" >"$out/SOURCE.txt"
+commit="$(git rev-parse HEAD)"
+test -s "$out/VERSION" || { echo "missing build VERSION" >&2; exit 1; }
+test -s "$out/SOURCE-COMMIT" || { echo "missing build SOURCE-COMMIT" >&2; exit 1; }
+if [[ "$(cat "$out/SOURCE-COMMIT")" != "$commit" ]]; then
+    echo "stale SDK artifact from a different source commit" >&2
+    exit 1
+fi
+printf 'Corresponding source commit: %s\n' "$commit" >"$out/SOURCE.txt"
+if [[ -n "${GITHUB_REPOSITORY:-}" ]]; then
+    printf 'Repository source: https://github.com/%s/tree/%s\n' "$GITHUB_REPOSITORY" "$commit" >>"$out/SOURCE.txt"
+fi
+printf 'Build scripts: scripts/sdk/\nModule/dependency pins: go.mod, go.sum, .github/go-toolchains.txt\n' >>"$out/SOURCE.txt"
 # -platforms configures go-list subprocesses, but 'go run' itself must be
 # compiled for this host even on cross builds. Mobile uses the same isolated
 # MVS graph as gomobile, including its generated binding runtime. Otherwise
@@ -26,6 +34,9 @@ if [[ "$platforms" == android/* || "$platforms" == ios/* ]]; then
     prepare_citrus_mobile_module "$PWD" "$work/module"
     # Capture the exact graph used by packaging and omit temporary paths.
     sed "s|$PWD|<Citrus source>|g" "$work/module/module-versions.txt" > "$out/NOTICE-MODULE-VERSIONS.txt"
+    cmp "$out/module-versions.txt" "$out/NOTICE-MODULE-VERSIONS.txt" || {
+        echo "SDK build and notice module graphs differ" >&2; exit 1;
+    }
     export GOFLAGS=-mod=mod
     tags=with_gvisor
     if [[ "$platforms" == ios/* ]]; then tags=""; fi

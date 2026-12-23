@@ -5,6 +5,7 @@ import http.server
 import json
 import pathlib
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -12,6 +13,14 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 path = pathlib.Path(sys.argv[1]).resolve()
+if len(sys.argv) == 2:
+    # Persistent core cache has process lifetime. Run the FFI fixture in a
+    # child so Windows can remove the directory after all DLL handles close.
+    with tempfile.TemporaryDirectory(prefix="citrus-ffi-") as home:
+        subprocess.run([sys.executable, __file__, str(path), home], check=True)
+    raise SystemExit(0)
+
+home = sys.argv[2]
 name = {"linux": "libcitrus.so", "win32": "citrus.dll", "darwin": "libcitrus.dylib"}[sys.platform]
 lib = c.CDLL(str(path / name))
 p = c.c_void_p
@@ -125,7 +134,7 @@ assert lib.citrus_abi_version() == 1
 assert query("version")
 assert query("state") == "uninitialized"
 call("initialize", None, fail=True)
-with tempfile.TemporaryDirectory(prefix="citrus-ffi-") as home, http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server:
+with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server:
     serving = threading.Thread(target=server.serve_forever, daemon=True)
     serving.start()
     try:

@@ -24,8 +24,9 @@ export PATH="$GOBIN:$PATH"
 mkdir -p "$GOBIN"
 bash "$ROOT/scripts/sdk/install-gomobile.sh"
 prepare_citrus_mobile_module "$ROOT" "$WORK/module"
-VERSION="${CITRUS_SDK_VERSION:-$(git -C "$ROOT" describe --tags --always)}"
+VERSION="${CITRUS_SDK_VERSION:-$(cd "$ROOT" && bash scripts/sdk/version.sh)}"
 BUILDTIME="$(git -C "$ROOT" log -1 --format=%cI)"
+SOURCE_COMMIT="$(git -C "$ROOT" rev-parse HEAD)"
 (
  cd "$WORK/module"
  export GOFLAGS=-mod=mod
@@ -37,4 +38,6 @@ BUILDTIME="$(git -C "$ROOT" log -1 --format=%cI)"
 )
 # Capture the resolved mobile-only graph. Do not copy the temporary root path.
 sed "s|$ROOT|<Citrus source>|g" "$WORK/module/module-versions.txt" > "$(dirname "$OUTPUT")/module-versions.txt"
+printf "%s\n" "$VERSION" > "$(dirname "$OUTPUT")/VERSION"
+printf "%s\n" "$SOURCE_COMMIT" > "$(dirname "$OUTPUT")/SOURCE-COMMIT"
 echo "Built $OUTPUT"
