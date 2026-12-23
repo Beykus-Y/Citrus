@@ -109,6 +109,7 @@ func main() {}
 	write(t, filepath.Join(dir, "dep", "sub", "sub.go"), "package sub\n\nimport _ \"example.com/dep\"\n")
 	write(t, filepath.Join(dir, "dep", "sub", "LICENSE-BSD"), "Copyright sub\r\n")
 	write(t, filepath.Join(dir, "dep", "other", "LICENSE"), "not used by the program\n")
+	write(t, filepath.Join(dir, "dep", "licenses", "extra.txt"), "Extra terms of dep\n")
 	write(t, filepath.Join(dir, "dep", "license.go"), "package dep\n")
 	if depLicense != "" {
 		write(t, filepath.Join(dir, "dep", "LICENSE"), depLicense)
@@ -121,6 +122,7 @@ func main() {}
 	write(t, filepath.Join(dir, "LICENSE"), "the program's own license\n")
 	write(t, filepath.Join(dir, "internal", "copied", "copied.go"), "package copied\n")
 	write(t, filepath.Join(dir, "internal", "copied", "LICENSE.md"), "Copyright copied\n")
+	write(t, filepath.Join(dir, "internal", "copied", "licenses", "asset.txt"), "terms the program handles itself\n")
 	write(t, filepath.Join(dir, "internal", "unused", "unused.go"), "package unused\n")
 	write(t, filepath.Join(dir, "internal", "unused", "LICENSE"), "not used by the program\n")
 	return dir
@@ -146,6 +148,7 @@ func TestRun(t *testing.T) {
 		"Redistribution and use in source and binary forms", // the Go license
 		"\n--- LICENSE ---\n\nCopyright dep\n\nPermission granted.\n",
 		"\n--- sub/LICENSE-BSD ---\n\nCopyright sub\n",
+		"\n--- licenses/extra.txt ---\n\nExtra terms of dep\n",
 		"\nThese directories of the source of Prog come with license or notice\nfiles of their own, which follow too:\n\n" +
 			"example.com/own/sub\nexample.com/prog/internal/copied\n",
 		"\nexample.com/own/sub, in the source of Prog\n" + rule + "\n\n--- NOTICE ---\n\nNotice of sub\n",
@@ -155,7 +158,7 @@ func TestRun(t *testing.T) {
 			t.Errorf("the notices lack %q:\n%s", want, got)
 		}
 	}
-	for _, unwanted := range []string{"example.com/own v", "example.com/prog v", "the program's own license", "not used by the program", "package dep", "Source: ", "\r"} {
+	for _, unwanted := range []string{"example.com/own v", "example.com/prog v", "the program's own license", "terms the program handles itself", "not used by the program", "package dep", "Source: ", "\r"} {
 		if strings.Contains(got, unwanted) {
 			t.Errorf("the notices have %q:\n%s", unwanted, got)
 		}
@@ -164,9 +167,13 @@ func TestRun(t *testing.T) {
 
 func TestRunWithoutLicense(t *testing.T) {
 	dir := program(t, "")
-	// sub/LICENSE-BSD covers the package that is used; with no package
-	// directory that has a license, the module has none.
+	// sub/LICENSE-BSD covers the package that is used and licenses/ the
+	// whole module; without them, no directory on the way to a package used
+	// has a license, so the module has none.
 	if err := os.Remove(filepath.Join(dir, "dep", "sub", "LICENSE-BSD")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(dir, "dep", "licenses")); err != nil {
 		t.Fatal(err)
 	}
 	err := run(context.Background(), options{dir: dir, exclude: "example.com/own", out: filepath.Join(t.TempDir(), "n.txt")})

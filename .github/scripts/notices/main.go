@@ -12,9 +12,11 @@
 // by go list, as a build would download it.
 //
 // The program's own modules (the main module and those given with -exclude)
-// are not listed, but a directory inside them that carries license or
-// notice files of its own, such as code copied from another project, is:
-// those files are terms the program's binaries have to carry too.
+// are not listed, but a directory inside them that has license or notice
+// files of its own next to its code, as code copied from another project
+// has, is: those are terms the program's binaries have to carry too. A
+// licenses directory there is the program's own business (the texts of
+// assets it handles itself, say) and is left alone.
 //
 // A module that ships no license file stops the run, so that a new
 // dependency without one is noticed before a release goes out without its
@@ -200,47 +202,47 @@ func withLicenses(mods map[string]*module) ([]*module, error) {
 }
 
 // innerLicenses returns, for the program's own modules, the directories
-// below a module's root that carry license or notice files of their own and
-// that a package used is in or under, each as an entry of its own named by
-// its import path, sorted by it. The files of a module's root are the
-// program's own terms and are left out.
+// below a module's root that have license or notice files in them and that
+// a package used is in or under, each as an entry of its own named by its
+// import path, sorted by it. The files of a module's root are the program's
+// own terms and are left out.
 func innerLicenses(own map[string]*module, program string) ([]*module, error) {
 	var list []*module
 	for _, m := range own {
-		if m.Dir == "" {
-			return nil, fmt.Errorf("%s: the module has no directory", m.Path)
+		dirs, err := innerDirs(m, program)
+		if err != nil {
+			return nil, err
 		}
-		root := filepath.Clean(m.Dir)
-		for _, d := range searchDirs(root, m.pkgDirs) {
-			if d == root {
-				continue
-			}
-			paths, err := licensePaths(d)
-			if err != nil {
-				return nil, err
-			}
-			var files []licenseFile
-			for _, p := range paths {
-				f, err := readLicense(d, p)
-				if err != nil {
-					return nil, err
-				}
-				if f.text != "" {
-					files = append(files, f)
-				}
-			}
-			if len(files) == 0 {
-				continue
-			}
-			rel, err := filepath.Rel(root, d)
-			if err != nil {
-				return nil, err
-			}
-			sort.Slice(files, func(i, j int) bool { return files[i].rel < files[j].rel })
-			list = append(list, &module{Path: m.Path + "/" + filepath.ToSlash(rel), inside: program, files: files})
-		}
+		list = append(list, dirs...)
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Path < list[j].Path })
+	return list, nil
+}
+
+// innerDirs returns the entries of innerLicenses for one module.
+func innerDirs(m *module, program string) ([]*module, error) {
+	if m.Dir == "" {
+		return nil, fmt.Errorf("%s: the module has no directory", m.Path)
+	}
+	root := filepath.Clean(m.Dir)
+	var list []*module
+	for _, d := range searchDirs(root, m.pkgDirs) {
+		if d == root {
+			continue
+		}
+		files, err := readLicenses(d, d, false)
+		if err != nil {
+			return nil, err
+		}
+		if len(files) == 0 {
+			continue
+		}
+		rel, err := filepath.Rel(root, d)
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, &module{Path: m.Path + "/" + filepath.ToSlash(rel), inside: program, files: files})
+	}
 	return list, nil
 }
 
@@ -423,19 +425,11 @@ func licenseFiles(root string, pkgDirs map[string]bool) ([]licenseFile, error) {
 	root = filepath.Clean(root)
 	var files []licenseFile
 	for _, d := range searchDirs(root, pkgDirs) {
-		paths, err := licensePaths(d)
+		f, err := readLicenses(root, d, true)
 		if err != nil {
 			return nil, err
 		}
-		for _, p := range paths {
-			f, err := readLicense(root, p)
-			if err != nil {
-				return nil, err
-			}
-			if f.text != "" {
-				files = append(files, f)
-			}
-		}
+		files = append(files, f...)
 	}
 	sort.Slice(files, func(i, j int) bool {
 		di, dj := strings.Count(files[i].rel, "/"), strings.Count(files[j].rel, "/")
@@ -469,9 +463,9 @@ func searchDirs(root string, pkgDirs map[string]bool) []string {
 	return list
 }
 
-// licensePaths lists the license files in dir and in a licenses directory
-// in it.
-func licensePaths(dir string) ([]string, error) {
+// licensePaths lists the license files in dir and, with licensesDir, in a
+// licenses directory in it.
+func licensePaths(dir string, licensesDir bool) ([]string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -482,7 +476,7 @@ func licensePaths(dir string) ([]string, error) {
 		switch {
 		case e.Type().IsRegular() && isLicenseFile(e.Name()):
 			paths = append(paths, p)
-		case e.IsDir() && licenseDir.MatchString(e.Name()):
+		case licensesDir && e.IsDir() && licenseDir.MatchString(e.Name()):
 			inner, err := os.ReadDir(p)
 			if err != nil {
 				return nil, err
@@ -495,6 +489,26 @@ func licensePaths(dir string) ([]string, error) {
 		}
 	}
 	return paths, nil
+}
+
+// readLicenses reads the license files of dir that licensePaths lists,
+// named by their paths relative to root, and leaves out empty ones.
+func readLicenses(root, dir string, licensesDir bool) ([]licenseFile, error) {
+	paths, err := licensePaths(dir, licensesDir)
+	if err != nil {
+		return nil, err
+	}
+	var files []licenseFile
+	for _, p := range paths {
+		f, err := readLicense(root, p)
+		if err != nil {
+			return nil, err
+		}
+		if f.text != "" {
+			files = append(files, f)
+		}
+	}
+	return files, nil
 }
 
 func readLicense(root, path string) (licenseFile, error) {
