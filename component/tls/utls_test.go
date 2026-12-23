@@ -25,18 +25,36 @@ func TestChromeFingerprintIsChrome155(t *testing.T) {
 	}
 }
 
-// firefox and safari follow the utls Auto parrots; pin what they are so a utls bump that moves
-// them shows up here.
-func TestFirefoxSafariFingerprints(t *testing.T) {
+// firefox, safari, ios and edge follow the utls Auto parrots; pin what they are so a utls bump that
+// moves them shows up here. The hello each of them replaced stays under a pinned name.
+func TestBrowserFingerprints(t *testing.T) {
 	for name, want := range map[string]UClientHelloID{
-		"firefox":           utls.HelloFirefox_148,
-		"hellofirefox_auto": utls.HelloFirefox_148,
+		"firefox":           utls.HelloFirefox_156,
+		"Firefox":           utls.HelloFirefox_156,
+		"hellofirefox_auto": utls.HelloFirefox_156,
+		"firefox156":        utls.HelloFirefox_156,
+		"firefox160":        utls.HelloFirefox_156,
+		"hellofirefox_156":  utls.HelloFirefox_156,
+		"hellofirefox_160":  utls.HelloFirefox_156,
+		"firefox148":        utls.HelloFirefox_148,
 		"hellofirefox_148":  utls.HelloFirefox_148,
 		"firefox120":        utls.HelloFirefox_120,
 		"safari":            utls.HelloSafari_26_3,
 		"hellosafari_auto":  utls.HelloSafari_26_3,
 		"hellosafari_26_3":  utls.HelloSafari_26_3,
 		"safari16":          utls.HelloSafari_16_0,
+		"ios":               utls.HelloIOS_26,
+		"helloios_auto":     utls.HelloIOS_26,
+		"helloios_26":       utls.HelloIOS_26,
+		"ios14":             utls.HelloIOS_14,
+		"helloios_14":       utls.HelloIOS_14,
+		"edge":              utls.HelloEdge_157,
+		"helloedge_auto":    utls.HelloEdge_157,
+		"edge157":           utls.HelloEdge_157,
+		"helloedge_157":     utls.HelloEdge_157,
+		"edge85":            utls.HelloEdge_85,
+		"helloedge_85":      utls.HelloEdge_85,
+		"helloedge_106":     utls.HelloEdge_85,
 	} {
 		got, ok := GetFingerprint(name)
 		if !ok || got != want {
@@ -101,5 +119,32 @@ func TestChrome155ClientHello(t *testing.T) {
 		if slices.Contains(mldsa, scheme) || isGREASE(uint16(scheme)) {
 			t.Errorf("chrome133: unexpected signature scheme %x", scheme)
 		}
+	}
+}
+
+// Firefox 156 and later send their extensions in a fixed order, without GREASE; Edge 157 sends
+// Chrome 155's hello without trust_anchors; Safari on iOS 26 sends the hello of Safari 26.3.
+func TestFirefoxEdgeIOSClientHello(t *testing.T) {
+	const trustAnchors = 0xca34
+	firefox := []uint16{0, 23, 0xff01, 10, 11, 35, 16, 5, 34, 18, 51, 43, 13, 45, 28, 27, 0xfe0d}
+	if extensions, _ := chromeHello(t, "firefox"); !slices.Equal(extensions, firefox) {
+		t.Errorf("firefox: extensions %x, want %x", extensions, firefox)
+	}
+
+	edge, _ := chromeHello(t, "edge")
+	chrome, _ := chromeHello(t, "chrome")
+	withoutGREASE := func(extensions []uint16) []uint16 {
+		extensions = slices.DeleteFunc(slices.Clone(extensions), func(id uint16) bool { return isGREASE(id) || id == trustAnchors })
+		slices.Sort(extensions)
+		return extensions
+	}
+	if slices.Contains(edge, trustAnchors) || !slices.Equal(withoutGREASE(edge), withoutGREASE(chrome)) {
+		t.Errorf("edge: extensions %x, want those of chrome %x without trust_anchors", edge, chrome)
+	}
+
+	ios, iosSchemes := chromeHello(t, "ios")
+	safari, safariSchemes := chromeHello(t, "safari")
+	if !slices.Equal(withoutGREASE(ios), withoutGREASE(safari)) || !slices.Equal(iosSchemes, safariSchemes) {
+		t.Errorf("ios: extensions %x and schemes %x, want those of safari %x and %x", ios, iosSchemes, safari, safariSchemes)
 	}
 }

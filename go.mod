@@ -157,7 +157,7 @@ require (
 // for https://github.com/golang/protobuf/issues/1704
 replace google.golang.org/protobuf => github.com/metacubex/protobuf-go v0.0.0-20260306035419-7ceee0674686
 
-replace github.com/metacubex/utls => github.com/getmikan/utls v0.0.0-20261205232209-e83190d8a0e5
+replace github.com/metacubex/utls => github.com/getmikan/utls v0.0.0-20261223000943-55c95c57d3cc
 
 replace github.com/metacubex/http => github.com/getmikan/http v0.1.8-citrus.2
 

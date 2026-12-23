@@ -152,7 +152,7 @@ func GetRealityConn(ctx context.Context, conn net.Conn, fingerprint UClientHello
 		log.Debugln("REALITY Authentication: %v, AEAD: %T", verifier.verified, aeadCipher)
 
 		if !verifier.verified {
-			go realityClientFallback(uConn, uConfig.ServerName, fingerprint)
+			go realityClientFallback(uConn, uConfig.ServerName, uConn.ClientHelloID)
 			return nil, errors.New("REALITY authentication failed")
 		}
 
@@ -160,16 +160,20 @@ func GetRealityConn(ctx context.Context, conn net.Conn, fingerprint UClientHello
 	}
 }
 
-// buildRealityUConn builds the client hello. Since Xray v26.9.8 (XTLS/REALITY@8cdf7bf) the server
-// drops any client hello without an X25519MLKEM768 key share placed before X25519, so one is
-// injected for the fingerprints without it.
+// buildRealityUConn builds the client hello of the fingerprint realityFingerprint picks. Since Xray
+// v26.9.8 (XTLS/REALITY@8cdf7bf) the server drops any client hello without an X25519MLKEM768 key
+// share placed before X25519; DisableX25519MLKEM768 removes it for the old servers that fail with it.
 func buildRealityUConn(conn net.Conn, uConfig *utls.Config, fingerprint UClientHelloID, realityConfig *RealityConfig) (*utls.UConn, error) {
-	if !realityConfig.DisableX25519MLKEM768 {
-		return UClientWithX25519MLKEM768(conn, uConfig, fingerprint)
-	}
+	fingerprint = realityFingerprint(fingerprint, !realityConfig.DisableX25519MLKEM768)
 	uConn := utls.UClient(conn, uConfig, fingerprint)
-	// for X25519MLKEM768 does not work properly with the old reality server
-	if err := BuildRemovedX25519MLKEM768HandshakeState(uConn); err != nil {
+	if realityConfig.DisableX25519MLKEM768 {
+		// for X25519MLKEM768 does not work properly with the old reality server
+		if err := BuildRemovedX25519MLKEM768HandshakeState(uConn); err != nil {
+			return nil, err
+		}
+		return uConn, nil
+	}
+	if err := uConn.BuildHandshakeState(); err != nil {
 		return nil, err
 	}
 	return uConn, nil

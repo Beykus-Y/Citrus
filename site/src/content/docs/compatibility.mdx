@@ -118,7 +118,7 @@ clash.meta/<версия> citrus/<версия>
 
 | Случай | Варианты |
 | --- | --- |
-| Клиент Citrus → сервер Xray: VLESS + Vision + REALITY с `mldsa65Seed` | отпечатки chrome, firefox, safari, ios; неверный `mldsa65-verify` должен отказать |
+| Клиент Citrus → сервер Xray: VLESS + Vision + REALITY с `mldsa65Seed` | отпечатки chrome, firefox, safari, ios и edge, а также qq и android, которые уходят как chrome; неверный `mldsa65-verify` должен отказать |
 | Клиент Xray → сервер Citrus: `mldsa65-seed` и `require-x25519mlkem768` | chrome, firefox; неверный `mldsa65Verify` должен отказать |
 | Клиент Citrus → сервер Xray: XHTTP (REALITY, h2) | packet-up, stream-one, stream-up, путь с `?query`, `x-padding-bytes: "0-0"` |
 | Клиент Xray → сервер Citrus: XHTTP | packet-up с выгрузкой через GET и данными в заголовках |

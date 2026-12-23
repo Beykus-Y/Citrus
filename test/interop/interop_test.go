@@ -34,7 +34,8 @@ func TestCitrusClientXrayServerReality(t *testing.T) {
 			"reality-opts": obj{"public-key": keys.pub, "short-id": shortID, "mldsa65-verify": verify},
 		}
 	}
-	for _, fp := range []string{"chrome", "firefox", "safari", "ios"} {
+	// qq (no X25519MLKEM768) and android (TLS 1.2 only) go out as chrome
+	for _, fp := range []string{"chrome", "firefox", "safari", "ios", "edge", "qq", "android"} {
 		t.Run(fp, func(t *testing.T) {
 			mp := freePort(t)
 			startCitrus(t, "citrus-client", citrusClient(mp, client(fp, pq.verify)), mp)

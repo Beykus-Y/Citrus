@@ -165,7 +165,7 @@ require (
 	google.golang.org/protobuf v1.34.2 // indirect
 )
 
-replace github.com/metacubex/utls => github.com/getmikan/utls v0.0.0-20261111095853-b60cfbd40b44
+replace github.com/metacubex/utls => github.com/getmikan/utls v0.0.0-20261223000943-55c95c57d3cc
 
 replace github.com/metacubex/http => github.com/getmikan/http v0.1.8-citrus.2
 

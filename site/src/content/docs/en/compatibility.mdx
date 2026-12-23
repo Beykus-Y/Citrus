@@ -118,7 +118,7 @@ The suite runs against Xray v26.11.9. Keys come from Xray itself (`xray x25519`,
 
 | Case | Variants |
 | --- | --- |
-| Citrus client → Xray server: VLESS + Vision + REALITY with `mldsa65Seed` | chrome, firefox, safari, ios fingerprints; a wrong `mldsa65-verify` must fail |
+| Citrus client → Xray server: VLESS + Vision + REALITY with `mldsa65Seed` | chrome, firefox, safari, ios and edge fingerprints, and qq and android, which go out as chrome; a wrong `mldsa65-verify` must fail |
 | Xray client → Citrus server: `mldsa65-seed` and `require-x25519mlkem768` | chrome, firefox; a wrong `mldsa65Verify` must fail |
 | Citrus client → Xray server: XHTTP (REALITY, h2) | packet-up, stream-one, stream-up, a path with `?query`, `x-padding-bytes: "0-0"` |
 | Xray client → Citrus server: XHTTP | packet-up with GET uplink and data in headers |
