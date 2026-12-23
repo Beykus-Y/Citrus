@@ -12,6 +12,8 @@ case "$GOOS/$GOARCH" in
     darwin/amd64|darwin/arm64)
         lib=libcitrus.dylib
         export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-12.0}"
+        # Go's Darwin cgo driver selects clang -arch from GOARCH, including
+        # Intel-to-ARM64 cross-builds. The Mach-O header is checked below.
         ;;
     *) echo "Unsupported desktop target $GOOS/$GOARCH" >&2; exit 1 ;;
 esac

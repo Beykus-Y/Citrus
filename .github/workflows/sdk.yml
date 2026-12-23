@@ -44,7 +44,8 @@ jobs:
         include:
           - {runner: ubuntu-24.04, os: linux, arch: amd64, compiler: gcc-13}
           - {runner: ubuntu-24.04-arm, os: linux, arch: arm64, compiler: gcc-13}
-          - {runner: macos-26, os: darwin, arch: arm64, compiler: clang}
+          # Hosted Apple Silicon jobs remained unassigned; cross-build on Intel.
+          - {runner: macos-26-intel, os: darwin, arch: arm64, compiler: clang}
           - {runner: macos-26-intel, os: darwin, arch: amd64, compiler: clang}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
@@ -71,7 +72,7 @@ jobs:
           GOARCH: ${{ matrix.arch }}
           CC: ${{ matrix.compiler }}
         run: bash scripts/sdk/build-desktop.sh
-      - name: Build and run native smoke (Windows run below)
+      - name: Build ABI example and run where native (Windows run below)
         env:
           GOOS: ${{ matrix.os }}
           GOARCH: ${{ matrix.arch }}
@@ -81,6 +82,11 @@ jobs:
         env:
           CC: ${{ matrix.compiler }}
         run: bash scripts/sdk/package.sh 'dist/desktop/${{ matrix.os }}-${{ matrix.arch }}' '${{ matrix.os }}/${{ matrix.arch }}' ./sdk/desktop
+      - name: Verify cross-compiled Apple SDK checksums
+        if: matrix.os == 'darwin' && matrix.arch == 'arm64'
+        run: |
+          cd dist/desktop/darwin-arm64
+          shasum -a 256 -c SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Citrus-SDK-${{ matrix.os }}-${{ matrix.arch }}
@@ -167,7 +173,8 @@ jobs:
           if-no-files-found: error
 
   ios:
-    runs-on: macos-26
+    # Xcode cross-compiles all iOS slices on Intel; no device execution implied.
+    runs-on: macos-26-intel
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -194,7 +201,9 @@ jobs:
           (cd dist/ios && zip -qry Citrus.xcframework.zip Citrus.xcframework)
           mv dist/ios/Citrus.xcframework "$RUNNER_TEMP/"
       - name: Add notices and checksums
-        run: bash scripts/sdk/package.sh dist/ios 'ios/arm64 ios/amd64' ./sdk
+        run: |
+          bash scripts/sdk/package.sh dist/ios 'ios/arm64 ios/amd64' ./sdk
+          (cd dist/ios && shasum -a 256 -c SHA256SUMS)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Citrus-SDK-iOS

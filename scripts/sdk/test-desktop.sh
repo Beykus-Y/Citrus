@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build and execute the real example against the packaged C ABI.
+# Build the real C ABI example; execute only when the target is native.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 os="${GOOS:-$(go env GOHOSTOS)}"
@@ -12,8 +12,15 @@ case "$os" in
             -L"$out" -Wl,-rpath,'$ORIGIN' -lcitrus -o "$out/smoke"
         ;;
     darwin)
-        "$cc" -Wall -Wextra -Werror -I"$out/include" "$out/smoke.c" \
+        case "$arch" in amd64) apple_arch=x86_64 ;; arm64) apple_arch=arm64 ;; *) exit 1 ;; esac
+        "$cc" -arch "$apple_arch" -mmacosx-version-min="${MACOSX_DEPLOYMENT_TARGET:-12.0}" \
+            -Wall -Wextra -Werror -I"$out/include" "$out/smoke.c" \
             -L"$out" -Wl,-rpath,@loader_path -lcitrus -o "$out/smoke"
+        [[ "$(xcrun lipo -archs "$out/smoke")" == "$apple_arch" ]]
+        if [[ "$(go env GOHOSTARCH)" != "$arch" ]]; then
+            echo "::notice::Darwin $arch C example compiled and architecture verified; native execution is not verified."
+            exit 0
+        fi
         ;;
     windows)
         # GNU-compatible import archive generated from the stable export list.

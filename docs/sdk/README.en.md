@@ -146,7 +146,8 @@ core. The calling app manages entitlements, VPN configuration and user consent.
 Swift and Objective-C callers use the generated framework interface.
 
 Build on macOS with Xcode 16.4 or newer and the pinned Go toolchain. CI uses
-`macos-26` (ARM64) and pins Xcode 26.3:
+`macos-26-intel` and pins Xcode 26.3, cross-compiling the iOS device and
+simulator slices:
 
 ```sh
 bash scripts/sdk/install-gomobile.sh
@@ -215,11 +216,14 @@ bash scripts/sdk/test-desktop.sh
 
 Cross-build with an appropriate C compiler: e.g.
 `GOOS=windows GOARCH=arm64 CC=aarch64-w64-mingw32-clang bash scripts/sdk/build-desktop.sh`.
-Use the locked LLVM-MinGW compiler in CI. A foreign binary header check is
-not a runtime test. Native tests exercise initialization, validation,
-lifecycle, C ABI allocation/error behavior; Linux/macOS/Windows x64 also
-run loopback HTTP through the core. This is not a complete protocol/TUN
-acceptance matrix.
+Use the locked LLVM-MinGW compiler in CI. When hosted macOS ARM64 runners
+are unavailable, the Darwin ARM64 dylib and C example are cross-compiled on
+Intel macOS, and both binaries' architectures are checked without executing ARM64 code.
+Native tests exercise initialization, validation, lifecycle and C ABI
+allocation/error behavior; Linux (both architectures), macOS Intel and
+Windows x64 also run loopback HTTP through the core. Native ARM64 macOS
+execution remains unverified in this fallback. This is not a complete
+protocol/TUN acceptance matrix.
 
 ## Toolchain, updates and licensing
 
