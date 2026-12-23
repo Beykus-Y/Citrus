@@ -22,5 +22,5 @@ VOLUME ["/root/.config/citrus/"]
 
 COPY --from=builder /citrus-config/ /root/.config/citrus/
 COPY --from=builder /citrus/citrus /citrus
-COPY LICENSE bin/THIRD-PARTY-NOTICES.txt /usr/share/licenses/citrus/
+COPY LICENSE bin/THIRD-PARTY-NOTICES.txt docker/GEODATA-NOTICES.txt /usr/share/licenses/citrus/
 ENTRYPOINT [ "/citrus" ]
