@@ -42,7 +42,7 @@ Update the binary with the package manager and a container by replacing the imag
 
 ## Docker
 
-The separate `Dockerfile.server` takes the same `bin/` artifacts as the main Dockerfile: `bin/version.txt` and the matching compressed Linux binary (see `docker/file-name.sh`). There is no ready-made image under a tag of its own; you build it yourself. Build for the current platform:
+The separate `Dockerfile.server` takes the same `bin/` artifacts as the main Dockerfile: `bin/version.txt`, `bin/THIRD-PARTY-NOTICES.txt` and the matching compressed Linux binary (see `docker/file-name.sh`). The notices file and `LICENSE` from the repository go into `/usr/share/licenses/citrus/` in the image. There is no ready-made image under a tag of its own; you build it yourself. Build for the current platform:
 
 ```bash
 docker build -f Dockerfile.server -t citrus-server:local .
