@@ -19,7 +19,6 @@ import (
 	"io"
 	"math/big"
 	"net"
-	"strings"
 	"testing"
 	"time"
 
@@ -66,26 +65,11 @@ func buildTestRealityHello(t *testing.T, fingerprint UClientHelloID, realityConf
 	return uConn
 }
 
-func hasKeyShareExtension(t *testing.T, fingerprint UClientHelloID) bool {
-	spec, err := utls.UTLSIdToSpec(fingerprint)
-	if err != nil {
-		t.Fatalf("UTLSIdToSpec(%v): %v", fingerprint.Str(), err)
-	}
-	for _, extension := range spec.Extensions {
-		if _, ok := extension.(*utls.KeyShareExtension); ok {
-			return true
-		}
-	}
-	return false
-}
-
 func TestRealityClientHelloX25519MLKEM768(t *testing.T) {
+	// every name gives a hello REALITY accepts: the ones that can't send it are replaced by chrome
 	for name, fingerprint := range fingerprints {
-		if name == "random" || strings.Contains(name, "psk") {
-			continue // the PSK fingerprints never worked with REALITY: utls refuses their empty PSK extension
-		}
-		if !hasKeyShareExtension(t, fingerprint) {
-			continue // TLS 1.2 only fingerprints can't be used for REALITY anyway
+		if name == "random" {
+			continue // GetFingerprint picks chrome, safari or firefox for it
 		}
 		t.Run(name, func(t *testing.T) {
 			uConn := buildTestRealityHello(t, fingerprint, &RealityConfig{})
@@ -124,43 +108,50 @@ func TestRealityClientHelloX25519MLKEM768(t *testing.T) {
 	}
 }
 
-// The real post-quantum parrots go out untouched, the classical ones get a key share injected
-// (android and 360 are TLS 1.2 only fingerprints without key_share, unusable for REALITY).
+// The post-quantum parrots go out untouched; the ones without X25519MLKEM768 (TLS 1.2 only, older
+// versions, deprecated) are replaced by chrome instead of getting a key share grafted on.
 func TestRealityClientHelloParrots(t *testing.T) {
-	for _, name := range []string{"chrome", "chrome155", "chrome133", "hellochrome_155", "firefox", "safari", "hellofirefox_148", "hellosafari_26_3", "hellochrome_131"} {
+	for _, name := range []string{
+		"chrome", "chrome155", "chrome133", "hellochrome_155", "hellochrome_131",
+		"firefox", "firefox156", "firefox160", "hellofirefox_156", "hellofirefox_160", "firefox148", "hellofirefox_148",
+		"safari", "hellosafari_26_3", "ios", "helloios_26", "edge", "edge157", "helloedge_157",
+		"randomized", // the weights set in init() always give it X25519MLKEM768 before X25519
+	} {
 		fingerprint := fingerprints[name]
 		uConn := buildTestRealityHello(t, fingerprint, &RealityConfig{})
 		if uConn.ClientHelloID != fingerprint {
-			t.Errorf("%s: client hello of %v is modified, got %v", name, fingerprint.Str(), uConn.ClientHelloID.Str())
+			t.Errorf("%s: client hello of %v is replaced by %v", name, fingerprint.Str(), uConn.ClientHelloID.Str())
 		}
 	}
-	for _, name := range []string{"ios", "edge", "qq", "firefox120", "safari16", "chrome_pq"} {
+	for _, name := range []string{
+		"android", "360", "qq", "ios14", "helloios_14", "edge85", "helloedge_85", "helloedge_106",
+		"chrome120", "firefox120", "safari16", "chrome_pq", "chrome_psk",
+	} {
 		uConn := buildTestRealityHello(t, fingerprints[name], &RealityConfig{})
-		if uConn.ClientHelloID != utls.HelloCustom {
-			t.Errorf("%s: no X25519MLKEM768 key share is injected", name)
+		if uConn.ClientHelloID != utls.HelloChrome_Auto {
+			t.Errorf("%s: sent as %v, not as chrome", name, uConn.ClientHelloID.Str())
 		}
 	}
-	if fingerprints["firefox"] != utls.HelloFirefox_148 || fingerprints["safari"] != utls.HelloSafari_26_3 {
-		t.Error("firefox and safari are not the post-quantum parrots")
-	}
-	// Firefox 148 reuses the X25519 key of its X25519MLKEM768 key share for the X25519 one
-	hello := buildTestRealityHello(t, utls.HelloFirefox_148, &RealityConfig{}).HandshakeState.Hello
-	var hybrid, x25519 []byte
-	for _, keyShare := range hello.KeyShares {
-		switch keyShare.Group {
-		case utls.X25519MLKEM768:
-			hybrid = keyShare.Data
-		case utls.X25519:
-			x25519 = keyShare.Data
+	// Firefox reuses the X25519 key of its X25519MLKEM768 key share for the X25519 one
+	for _, fingerprint := range []UClientHelloID{utls.HelloFirefox_156, utls.HelloFirefox_148} {
+		hello := buildTestRealityHello(t, fingerprint, &RealityConfig{}).HandshakeState.Hello
+		var hybrid, x25519 []byte
+		for _, keyShare := range hello.KeyShares {
+			switch keyShare.Group {
+			case utls.X25519MLKEM768:
+				hybrid = keyShare.Data
+			case utls.X25519:
+				x25519 = keyShare.Data
+			}
 		}
-	}
-	if len(hybrid) != x25519MLKEM768KeyShareSize || !bytes.Equal(hybrid[mlkem768EncapsulationKeySize:], x25519) {
-		t.Error("Firefox 148 does not reuse its X25519 key")
+		if len(hybrid) != x25519MLKEM768KeyShareSize || !bytes.Equal(hybrid[mlkem768EncapsulationKeySize:], x25519) {
+			t.Errorf("%v does not reuse its X25519 key", fingerprint.Str())
+		}
 	}
 }
 
 func TestRealityClientHelloDisableX25519MLKEM768(t *testing.T) {
-	for _, fingerprint := range []UClientHelloID{utls.HelloChrome_Auto, utls.HelloFirefox_Auto, utls.HelloChrome_120_PQ} {
+	for _, fingerprint := range []UClientHelloID{utls.HelloChrome_Auto, utls.HelloFirefox_Auto, utls.HelloIOS_Auto, utls.HelloEdge_Auto, utls.HelloChrome_120_PQ} {
 		uConn := buildTestRealityHello(t, fingerprint, &RealityConfig{DisableX25519MLKEM768: true})
 		hello := uConn.HandshakeState.Hello
 		for _, keyShare := range hello.KeyShares {
@@ -170,6 +161,21 @@ func TestRealityClientHelloDisableX25519MLKEM768(t *testing.T) {
 		}
 		if curveIndex(hello.SupportedCurves, utls.X25519MLKEM768) >= 0 {
 			t.Fatalf("%v: X25519MLKEM768 is not removed from supported groups", fingerprint.Str())
+		}
+		if keys := uConn.HandshakeState.State13.KeyShareKeys; keys == nil || keys.Ecdhe == nil {
+			t.Fatalf("%v: no classical key share left", fingerprint.Str())
+		}
+	}
+	// without X25519MLKEM768 a classical TLS 1.3 hello is fine, a TLS 1.2 only one still is not
+	for name, want := range map[string]UClientHelloID{
+		"qq":      utls.HelloQQ_11_1,
+		"ios14":   utls.HelloIOS_14,
+		"android": utls.HelloChrome_Auto,
+		"360":     utls.HelloChrome_Auto,
+	} {
+		uConn := buildTestRealityHello(t, fingerprints[name], &RealityConfig{DisableX25519MLKEM768: true})
+		if uConn.ClientHelloID != want {
+			t.Errorf("%s: sent as %v, want %v", name, uConn.ClientHelloID.Str(), want.Str())
 		}
 	}
 }
@@ -414,9 +420,9 @@ func TestRealityHandshake(t *testing.T) {
 		}
 		return nil
 	}
-	// every fingerprint usable for REALITY passes the X25519MLKEM768 requirement
+	// every fingerprint passes the X25519MLKEM768 requirement, the ones without it as chrome
 	for name, fingerprint := range fingerprints {
-		if name == "random" || strings.Contains(name, "psk") || !hasKeyShareExtension(t, fingerprint) {
+		if name == "random" {
 			continue // see TestRealityClientHelloX25519MLKEM768
 		}
 		if err = dial(fingerprint, RealityDefaultClientVersion, mldsa65Verify); err != nil {

@@ -5,6 +5,7 @@ import (
 	"net"
 	"reflect"
 	"strings"
+	"sync"
 	"unsafe"
 
 	"github.com/metacubex/mihomo/common/once"
@@ -77,25 +78,33 @@ var randomFingerprint = once.OnceValue(func() UClientHelloID {
 	return fingerprint
 })
 
-// chrome (Chrome 155), chrome133, hellochrome_131, firefox (Firefox 148) and safari (Safari 26.3;
-// those three from the getmikan/utls fork) carry an X25519MLKEM768 key share of their own;
-// chrome_pq* carry the obsolete X25519Kyber768Draft00; ios, android, edge, 360, qq and the older
-// versions are classical ones. REALITY injects an X25519MLKEM768 key share into those, see
-// UClientWithX25519MLKEM768.
+// The generic names follow the browsers: chrome is Chrome 155, firefox Firefox 156 (Firefox 160 and
+// 162 send the same hello), safari Safari 26.3, ios Safari on iOS 26 (the hello of Safari 26.3) and
+// edge Edge 157. Each of these carries an X25519MLKEM768 key share of its own. android (OkHttp on
+// Android 11) and 360 (360 Browser 7.5) are TLS 1.2 only, qq is QQ Browser 11.1. When a browser's
+// hello moves on, the generic name follows it and the old hello stays under a pinned name
+// (firefox148, edge85, ios14). For REALITY a fingerprint without X25519MLKEM768 is replaced by
+// chrome, see realityFingerprint.
 var fingerprints = map[string]UClientHelloID{
-	"chrome":  utls.HelloChrome_Auto, // Chrome 155
-	"firefox": utls.HelloFirefox_Auto,
-	"safari":  utls.HelloSafari_Auto,
-	"ios":     utls.HelloIOS_Auto,
+	"chrome":  utls.HelloChrome_Auto,  // Chrome 155
+	"firefox": utls.HelloFirefox_Auto, // Firefox 156
+	"safari":  utls.HelloSafari_Auto,  // Safari 26.3
+	"ios":     utls.HelloIOS_Auto,     // iOS 26
 	"android": utls.HelloAndroid_11_OkHttp,
-	"edge":    utls.HelloEdge_Auto,
+	"edge":    utls.HelloEdge_Auto, // Edge 157
 	"360":     utls.Hello360_Auto,
 	"qq":      utls.HelloQQ_Auto,
 	"random":  {},
 
-	// pinned Chrome versions
-	"chrome155": utls.HelloChrome_155,
-	"chrome133": utls.HelloChrome_133,
+	// pinned versions
+	"chrome155":  utls.HelloChrome_155,
+	"chrome133":  utls.HelloChrome_133,
+	"firefox156": utls.HelloFirefox_156,
+	"firefox160": utls.HelloFirefox_156, // Firefox 160 sends the hello of 156; ClashFest and Sloth Clash have this name
+	"firefox148": utls.HelloFirefox_148,
+	"edge157":    utls.HelloEdge_157,
+	"edge85":     utls.HelloEdge_85,
+	"ios14":      utls.HelloIOS_14,
 
 	// classical fingerprints without X25519MLKEM768
 	"chrome120":  utls.HelloChrome_120,
@@ -116,13 +125,17 @@ var fingerprints = map[string]UClientHelloID{
 	// The ones utls has no parrot for are mapped to the nearest available fingerprint.
 	"hellofirefox_120":                 utls.HelloFirefox_120,
 	"hellofirefox_148":                 utls.HelloFirefox_148,
+	"hellofirefox_156":                 utls.HelloFirefox_156,
+	"hellofirefox_160":                 utls.HelloFirefox_156, // a name of Jolymmiles' Xray-core fork: Firefox 160 sends the hello of 156
 	"hellochrome_120":                  utls.HelloChrome_120,
 	"hellochrome_131":                  utls.HelloChrome_131,
 	"hellochrome_133":                  utls.HelloChrome_133,
 	"hellochrome_155":                  utls.HelloChrome_155,
 	"helloios_13":                      utls.HelloIOS_13,
 	"helloios_14":                      utls.HelloIOS_14,
-	"helloedge_106":                    utls.HelloEdge_Auto, // HelloEdge_106 seems to be incompatible with utls
+	"helloios_26":                      utls.HelloIOS_26,
+	"helloedge_106":                    utls.HelloEdge_85, // HelloEdge_106 seems to be incompatible with utls
+	"helloedge_157":                    utls.HelloEdge_157,
 	"hellosafari_26_3":                 utls.HelloSafari_26_3,
 	"hello360_11_0":                    utls.Hello360_Auto, // Hello360_11_0 seems to be incompatible with utls
 	"helloqq_11_1":                     utls.HelloQQ_11_1,
@@ -382,38 +395,45 @@ func BuildRemovedX25519MLKEM768HandshakeState(c *UConn) error {
 	return nil
 }
 
-// UClientWithX25519MLKEM768 returns a UConn with a built handshake state whose client hello
-// offers an X25519MLKEM768 key share placed before the X25519 one. The fingerprints carrying such
-// a key share themselves (chrome, firefox, safari) are used as they are, one is injected into
-// the others (ios, android, edge, 360, qq, randomized, older versions).
-func UClientWithX25519MLKEM768(c net.Conn, config *utls.Config, fingerprint UClientHelloID) (*UConn, error) {
+// realityFingerprint returns the fingerprint whose client hello a REALITY client sends. REALITY
+// needs TLS 1.3, and since Xray v26.9.8 (XTLS/REALITY@8cdf7bf) the server drops any client hello
+// without an X25519MLKEM768 key share placed before X25519 (x25519MLKEM768 false: the client
+// removes X25519MLKEM768 for an old server, which only needs TLS 1.3). A fingerprint whose hello
+// can't do that (android and 360 are TLS 1.2 only; qq, the older versions and the deprecated
+// ones have no X25519MLKEM768) is replaced by chrome, with a warning logged once per fingerprint:
+// grafting a key share onto its hello would give one that no browser sends.
+func realityFingerprint(fingerprint UClientHelloID, x25519MLKEM768 bool) UClientHelloID {
 	spec, err := utls.UTLSIdToSpec(fingerprint)
-	if err != nil {
-		return nil, err
+	if err == nil && hasKeyShareExtension(&spec) && (!x25519MLKEM768 || !NeedX25519MLKEM768(&spec)) {
+		return fingerprint
 	}
-	if !NeedX25519MLKEM768(&spec) {
-		uConn := utls.UClient(c, config, fingerprint)
-		if err = uConn.BuildHandshakeState(); err != nil {
-			return nil, err
+	if _, warned := realityReplacedFingerprints.LoadOrStore(fingerprint, struct{}{}); !warned {
+		reason := "has no X25519MLKEM768 key share, which REALITY servers since Xray v26.9.8 require"
+		if err != nil {
+			reason = "is unknown to utls: " + err.Error()
+		} else if !hasKeyShareExtension(&spec) {
+			reason = "is TLS 1.2 only, and REALITY needs TLS 1.3"
 		}
-		return uConn, nil
+		log.Warnln("[REALITY] client fingerprint %s %s; sending the chrome one (%s) instead",
+			fingerprint.Str(), reason, utls.HelloChrome_Auto.Str())
 	}
-	AddX25519MLKEM768(&spec)
-	uConn := utls.UClient(c, config, utls.HelloCustom)
-	// ApplyPreset generates the key of every key share without data,
-	// so the hybrid key of the injected X25519MLKEM768 share is a real one
-	if err = uConn.ApplyPreset(&spec); err != nil {
-		return nil, err
-	}
-	if err = uConn.BuildHandshakeState(); err != nil {
-		return nil, err
-	}
-	return uConn, nil
+	return utls.HelloChrome_Auto
+}
+
+// realityReplacedFingerprints holds the fingerprints realityFingerprint has warned about.
+var realityReplacedFingerprints sync.Map
+
+func hasKeyShareExtension(spec *utls.ClientHelloSpec) bool {
+	return slices.ContainsFunc(spec.Extensions, func(extension utls.TLSExtension) bool {
+		_, ok := extension.(*utls.KeyShareExtension)
+		return ok
+	})
 }
 
 // NeedX25519MLKEM768 reports whether the spec has a key_share extension but lacks a single
 // X25519MLKEM768 key share placed before X25519 (in both supported_groups and key_share),
-// or still offers the obsolete X25519Kyber768Draft00, so AddX25519MLKEM768 has to fix it.
+// or still offers the obsolete X25519Kyber768Draft00, so a REALITY server since Xray v26.9.8
+// would drop its client hello.
 func NeedX25519MLKEM768(spec *utls.ClientHelloSpec) bool {
 	var curves []utls.CurveID
 	var keyShares []utls.KeyShare
@@ -454,47 +474,6 @@ func NeedX25519MLKEM768(spec *utls.ClientHelloSpec) bool {
 		groups = append(groups, share.Group)
 	}
 	return !pqFirst(curves) || !pqFirst(groups)
-}
-
-// AddX25519MLKEM768 makes the spec offer X25519MLKEM768 ahead of X25519 in both the
-// supported_groups and the key_share extensions, replacing the obsolete X25519Kyber768Draft00.
-// Xray REALITY servers since v26.9.8 drop any client hello without such a key share.
-// A spec without a key_share extension (TLS 1.2 only) is left as it is.
-func AddX25519MLKEM768(spec *utls.ClientHelloSpec) {
-	if !slices.ContainsFunc(spec.Extensions, func(extension utls.TLSExtension) bool {
-		_, ok := extension.(*utls.KeyShareExtension)
-		return ok
-	}) {
-		return
-	}
-	for _, extension := range spec.Extensions {
-		switch ext := extension.(type) {
-		case *utls.SupportedCurvesExtension:
-			curves := slices.DeleteFunc(slices.Clone(ext.Curves), func(curveID utls.CurveID) bool {
-				return curveID == utls.X25519MLKEM768 || curveID == utls.X25519Kyber768Draft00
-			})
-			i := pqInsertIndex(curves, func(curveID utls.CurveID) utls.CurveID { return curveID })
-			ext.Curves = slices.Insert(curves, i, utls.X25519MLKEM768)
-		case *utls.KeyShareExtension:
-			keyShares := slices.DeleteFunc(slices.Clone(ext.KeyShares), func(share utls.KeyShare) bool {
-				return share.Group == utls.X25519MLKEM768 || share.Group == utls.X25519Kyber768Draft00
-			})
-			i := pqInsertIndex(keyShares, func(share utls.KeyShare) utls.CurveID { return share.Group })
-			ext.KeyShares = slices.Insert(keyShares, i, utls.KeyShare{Group: utls.X25519MLKEM768})
-		}
-	}
-}
-
-// pqInsertIndex returns the position of X25519, or the first position after the leading GREASE values.
-func pqInsertIndex[T any](s []T, group func(T) utls.CurveID) int {
-	if i := slices.IndexFunc(s, func(v T) bool { return group(v) == utls.X25519 }); i >= 0 {
-		return i
-	}
-	i := 0
-	for i < len(s) && isGREASE(uint16(group(s[i]))) {
-		i++
-	}
-	return i
 }
 
 func isGREASE(v uint16) bool {
