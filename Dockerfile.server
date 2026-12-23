@@ -16,6 +16,7 @@ RUN apk add --no-cache ca-certificates tzdata && \
     mkdir -p /var/lib/citrus /etc/citrus && \
     chown citrus:citrus /var/lib/citrus && chmod 0700 /var/lib/citrus
 COPY --from=builder /build/citrus /citrus
+COPY LICENSE bin/THIRD-PARTY-NOTICES.txt /usr/share/licenses/citrus/
 COPY docker/server-config.yaml /etc/citrus/config.yaml
 ENV HOME=/var/lib/citrus SAFE_PATHS=/etc/citrus
 WORKDIR /var/lib/citrus

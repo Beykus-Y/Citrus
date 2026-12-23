@@ -19,3 +19,4 @@ docker/server-config.yaml=/usr/share/citrus/server-config.yaml
 
 
 LICENSE=/usr/share/licenses/citrus/LICENSE
+THIRD-PARTY-NOTICES.txt=/usr/share/licenses/citrus/THIRD-PARTY-NOTICES.txt
