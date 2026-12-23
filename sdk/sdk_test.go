@@ -41,6 +41,29 @@ func yamlFor(port int) string {
 	return fmt.Sprintf("mixed-port: %d\nmode: rule\nproxy-groups:\n  - name: choice\n    type: select\n    proxies: [DIRECT, REJECT]\nrules:\n  - MATCH,choice\n", port)
 }
 
+// A minimal file receives the upstream parser's implicit ExternalUIURL.
+// Embedded mode must allow that default, but reject explicit controller/UI
+// activation and custom UI download URLs.
+func TestMinimalConfigDefaults(t *testing.T) {
+	defer Stop()
+	yaml := "mode: rule\nrules:\n  - MATCH,DIRECT\n"
+	if err := ValidateConfig(yaml); err != nil {
+		t.Fatal(err)
+	}
+	if err := Start(yaml, -1); err != nil {
+		t.Fatal(err)
+	}
+	if State() != "running" {
+		t.Fatal(State())
+	}
+	if err := Stop(); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateConfig(yaml + "external-ui-url: https://example.invalid/ui.zip\n"); err == nil {
+		t.Fatal("custom UI URL accepted")
+	}
+}
+
 func TestLifecycleAndRealProxy(t *testing.T) {
 	defer Stop()
 	if State() != "stopped" {
@@ -116,6 +139,11 @@ func TestLifecycleAndRealProxy(t *testing.T) {
 		t.Fatalf("invalid reload: %v %s", err, State())
 	}
 	if err := UpdateConfig(conf); err != nil {
+		t.Fatal(err)
+	}
+	// No OS TUN exists in this test, so changing dormant TUN geometry
+	// such as MTU is a valid configuration update.
+	if err := UpdateConfig(conf + "tun: {enable: false, mtu: 1400}\n"); err != nil {
 		t.Fatal(err)
 	}
 	if err := ResetNetwork(); err != nil {

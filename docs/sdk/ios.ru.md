@@ -58,6 +58,13 @@ includeAllNetworks и особые привязки интерфейсов тр�
 счётчики ingressDropped / egressDropped доступны в API. Это **не** замер
 общей памяти Network Extension на iPhone.
 
+В iOS-сборку входит Mipstack без build-тега `with_gvisor`.
+Поэтому gVisor и исходящий Tailscale (в Citrus он зависит от этого тега)
+в данной iOS-сборке недоступны. Сам PacketFlow работает только с Mipstack.
+Это не полный паритет протоколов upstream. Адаптер использует публичные
+API Network Extension, но полный аудит символов всех зависимостей для App
+Store не проводился.
+
 Поддерживаются статические системные маршруты. Динамические наборы
 route-address-set, автоматическое создание системного TUN и фильтры UID/MAC
 для PacketFlow не поддерживаются. Правила Citrus продолжают работать внутри

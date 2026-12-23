@@ -138,6 +138,15 @@ func applyConfig(cfg *config.Config, force, embedded bool) error {
 	updateProfile(cfg)
 	ruleErr := loadProvider(cfg.RuleProviders)
 	runtime.GC()
+	if embedded {
+		// Keep the data plane closed if a provider or listener failed. The
+		// SDK will tear the partially applied configuration down.
+		if err := errors.Join(proxyErr, ruleErr, CheckEmbeddedListeners(cfg)); err != nil {
+			tunnel.OnSuspend()
+			eventbus.PublishConfigReload(err)
+			return err
+		}
+	}
 	tunnel.OnRunning()
 	if !embedded {
 		updateUpdater(cfg)
@@ -145,9 +154,6 @@ func applyConfig(cfg *config.Config, force, embedded bool) error {
 
 	resolver.ResetConnection()
 	eventbus.PublishConfigReload(nil)
-	if embedded {
-		return errors.Join(proxyErr, ruleErr)
-	}
 	return nil
 }
 

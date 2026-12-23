@@ -37,6 +37,7 @@ var (
 	configActive *config.Config
 	requestedTun LC.Tun
 	activeTun    *sing_tun.Listener
+	externalTun  bool
 	protector    SocketProtector
 )
 
@@ -113,7 +114,12 @@ func parseConfig(yaml string) (*config.Config, error) {
 	if raw.Tun.FileDescriptor != 0 {
 		return nil, errors.New("pass the platform TUN descriptor in Start, not YAML")
 	}
-	if raw.ExternalController != "" || raw.ExternalControllerTLS != "" || raw.ExternalControllerUnix != "" || raw.ExternalControllerPipe != "" || raw.ExternalDohServer != "" || raw.ExternalUI != "" || raw.ExternalUIURL != "" {
+	// The upstream parser supplies a non-empty default UI download URL even
+	// when the YAML omits the entire controller. It is harmless in embedded
+	// mode (ApplyEmbeddedConfig never starts the UI updater). Reject only an
+	// actual controller/UI configuration or a custom UI download URL.
+	customUIURL := raw.ExternalUIURL != "" && raw.ExternalUIURL != config.DefaultRawConfig().ExternalUIURL
+	if raw.ExternalController != "" || raw.ExternalControllerTLS != "" || raw.ExternalControllerUnix != "" || raw.ExternalControllerPipe != "" || raw.ExternalDohServer != "" || raw.ExternalUI != "" || customUIURL {
 		return nil, errors.New("embedded mode does not start the external controller or UI; use the SDK API")
 	}
 	if raw.GeoAutoUpdate {
@@ -276,6 +282,7 @@ func startDeviceLocked(cfg *config.Config, device tun.Tun, open func(LC.Tun, C.T
 func startLocked(cfg *config.Config, device tun.Tun, open func(LC.Tun, C.Tunnel, tun.Tun) (*sing_tun.Listener, error)) error {
 	options := cfg.General.Tun
 	requestedTun = options
+	externalTun = device != nil
 	if device != nil {
 		if c, ok := device.(interface{ configureTun(*LC.Tun) error }); ok {
 			if err := c.configureTun(&options); err != nil {
@@ -327,10 +334,7 @@ func startLocked(cfg *config.Config, device tun.Tun, open func(LC.Tun, C.Tunnel,
 }
 
 func applyLocked(cfg *config.Config) error {
-	if err := executor.ApplyEmbeddedConfig(cfg); err != nil {
-		return err
-	}
-	return executor.CheckEmbeddedListeners(cfg)
+	return executor.ApplyEmbeddedConfig(cfg)
 }
 
 // UpdateConfig parses first, then applies the new config through the core. A
@@ -356,11 +360,11 @@ func UpdateConfig(yaml string) error {
 	if err != nil {
 		return err
 	}
-	if !cfg.General.Tun.Equal(requestedTun) {
+	if cfg.General.Tun.Enable != requestedTun.Enable || (requestedTun.Enable && !cfg.General.Tun.Equal(requestedTun)) {
 		closeCandidate(cfg)
 		return errors.New("TUN geometry changed; stop and restart the platform VPN")
 	}
-	if activeTun != nil && !cfg.DNS.Enable && configActive.DNS.Enable {
+	if externalTun && !cfg.DNS.Enable {
 		closeCandidate(cfg)
 		return errors.New("cannot disable internal DNS while TUN is active")
 	}
@@ -434,6 +438,7 @@ func stopLocked() error {
 	errs = append(errs, executor.StopEmbedded())
 	configActive = nil
 	requestedTun = LC.Tun{}
+	externalTun = false
 	ca.SwapRoots(nil)
 	stopLogCapture()
 	return errors.Join(errs...)

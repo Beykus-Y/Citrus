@@ -173,43 +173,62 @@ func readPacketForTest(t *testing.T, device *Device) []byte {
 
 func TestPacketFlowMipstackTCP(t *testing.T) {
 	device := New(1500)
-	options := LC.Tun{MTU: 1500, Stack: C.TunMips, Inet4Address: []netip.Prefix{netip.MustParsePrefix("198.18.0.1/30")}}
+	options := LC.Tun{MTU: 1500, Stack: C.TunMips,
+		Inet4Address: []netip.Prefix{netip.MustParsePrefix("198.18.0.1/30")},
+		Inet6Address: []netip.Prefix{netip.MustParsePrefix("fdfe:dcba:9876::1/126")},
+	}
 	listener, err := sing_tun.NewWithDevice(options, echoPacketTunnel{}, device)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer listener.Close()
-	src, dst := netip.MustParseAddr("198.18.0.1"), netip.MustParseAddr("203.0.113.11")
-	push := func(seq, ack uint32, flags byte, payload []byte) {
-		if device.PushBatch(frame(rawTCP(src, dst, seq, ack, flags, payload))) != 1 {
-			t.Fatal("dropped TCP packet")
-		}
+	for _, family := range []struct {
+		src, dst      string
+		header, proto int
+	}{
+		{"198.18.0.1", "203.0.113.11", 20, 9},
+		{"fdfe:dcba:9876::1", "2001:db8::11", 40, 6},
+	} {
+		t.Run(family.src, func(t *testing.T) {
+			src, dst := netip.MustParseAddr(family.src), netip.MustParseAddr(family.dst)
+			push := func(seq, ack uint32, flags byte, payload []byte) {
+				if device.PushBatch(frame(rawTCP(src, dst, seq, ack, flags, payload))) != 1 {
+					t.Fatal("dropped TCP packet")
+				}
+			}
+			const clientSeq = 100
+			push(clientSeq, 0, 0x02, nil) // SYN
+			res := readPacketForTest(t, device)
+			if len(res) < family.header+20 || res[family.proto] != 6 {
+				t.Fatalf("invalid TCP packet: %x", res)
+			}
+			synack := res[family.header:]
+			if synack[13]&0x12 != 0x12 || binary.BigEndian.Uint32(synack[8:]) != clientSeq+1 {
+				t.Fatalf("expected SYN/ACK, got %x", res)
+			}
+			ack := binary.BigEndian.Uint32(synack[4:]) + 1
+			push(clientSeq+1, ack, 0x10, nil)
+			payload := []byte("citrus tcp echo")
+			push(clientSeq+1, ack, 0x18, payload)
+			for i := 0; i < 5; i++ {
+				p := readPacketForTest(t, device)
+				if len(p) < family.header+20 || p[family.proto] != 6 {
+					t.Fatalf("invalid TCP response: %x", p)
+				}
+				tcp := p[family.header:]
+				hlen := int(tcp[12]>>4) * 4
+				if hlen > len(tcp) {
+					t.Fatal("invalid TCP data offset")
+				}
+				if bytes.Equal(tcp[hlen:], payload) {
+					// Acknowledge the response before opening another flow.
+					push(clientSeq+1+uint32(len(payload)), binary.BigEndian.Uint32(tcp[4:])+uint32(len(payload)), 0x10, nil)
+					return
+				}
+			}
+			t.Fatal("TCP handshake completed but payload was not echoed")
+		})
 	}
-	const clientSeq = 100
-	push(clientSeq, 0, 0x02, nil) // SYN
-	res := readPacketForTest(t, device)
-	if len(res) < 40 || res[9] != 6 || res[33]&0x12 != 0x12 || binary.BigEndian.Uint32(res[28:]) != clientSeq+1 {
-		t.Fatalf("expected SYN/ACK, got %x", res)
-	}
-	ack := binary.BigEndian.Uint32(res[24:]) + 1
-	push(clientSeq+1, ack, 0x10, nil) // ACK
-	payload := []byte("citrus tcp echo")
-	push(clientSeq+1, ack, 0x18, payload)
-	for i := 0; i < 5; i++ {
-		p := readPacketForTest(t, device)
-		if len(p) < 40 || p[9] != 6 {
-			t.Fatalf("invalid TCP response: %x", p)
-		}
-		tcp := p[20:]
-		hlen := int(tcp[12]>>4) * 4
-		if hlen > len(tcp) {
-			t.Fatal("invalid TCP data offset")
-		}
-		if bytes.Equal(tcp[hlen:], payload) {
-			return
-		}
-	}
-	t.Fatal("TCP handshake completed but payload was not echoed")
 }
 
 type packetFlowDNSService struct{}
@@ -222,7 +241,10 @@ func (packetFlowDNSService) ServeMsg(_ context.Context, m *D.Msg) (*D.Msg, error
 }
 func TestPacketFlowDNSHijack(t *testing.T) {
 	device := New(1500)
-	options := LC.Tun{MTU: 1500, Stack: C.TunMips, Inet4Address: []netip.Prefix{netip.MustParsePrefix("198.18.0.1/30")}}
+	options := LC.Tun{MTU: 1500, Stack: C.TunMips,
+		Inet4Address: []netip.Prefix{netip.MustParsePrefix("198.18.0.1/30")},
+		Inet6Address: []netip.Prefix{netip.MustParsePrefix("fdfe:dcba:9876::1/126")},
+	}
 	before := resolver.DefaultService
 	resolver.DefaultService = packetFlowDNSService{}
 	defer func() { resolver.DefaultService = before }()
@@ -231,25 +253,35 @@ func TestPacketFlowDNSHijack(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer listener.Close()
-	msg := new(D.Msg)
-	msg.SetQuestion("citrus.test.", D.TypeA)
-	payload, err := msg.Pack()
-	if err != nil {
-		t.Fatal(err)
-	}
-	src, dst := netip.MustParseAddr("198.18.0.1"), netip.MustParseAddr("198.18.0.2")
-	if device.PushBatch(frame(rawUDPPort(src, dst, 53, payload))) != 1 {
-		t.Fatal("dropped DNS request")
-	}
-	p := readPacketForTest(t, device)
-	if len(p) < 28 || p[9] != 17 || binary.BigEndian.Uint16(p[20:]) != 53 {
-		t.Fatalf("invalid DNS packet: %x", p)
-	}
-	reply := new(D.Msg)
-	if err = reply.Unpack(p[28:]); err != nil {
-		t.Fatal(err)
-	}
-	if reply.Id != msg.Id || len(reply.Answer) != 1 || reply.Answer[0].(*D.A).A.String() != "203.0.113.99" {
-		t.Fatalf("unexpected DNS response: %s", reply)
+	for _, family := range []struct {
+		src, dst      string
+		header, proto int
+	}{
+		{"198.18.0.1", "198.18.0.2", 20, 9},
+		{"fdfe:dcba:9876::1", "fdfe:dcba:9876::2", 40, 6},
+	} {
+		t.Run(family.src, func(t *testing.T) {
+			msg := new(D.Msg)
+			msg.SetQuestion("citrus.test.", D.TypeA)
+			payload, err := msg.Pack()
+			if err != nil {
+				t.Fatal(err)
+			}
+			src, dst := netip.MustParseAddr(family.src), netip.MustParseAddr(family.dst)
+			if device.PushBatch(frame(rawUDPPort(src, dst, 53, payload))) != 1 {
+				t.Fatal("dropped DNS request")
+			}
+			p := readPacketForTest(t, device)
+			if len(p) < family.header+8 || p[family.proto] != 17 || binary.BigEndian.Uint16(p[family.header:]) != 53 {
+				t.Fatalf("invalid DNS packet: %x", p)
+			}
+			reply := new(D.Msg)
+			if err = reply.Unpack(p[family.header+8:]); err != nil {
+				t.Fatal(err)
+			}
+			if reply.Id != msg.Id || len(reply.Answer) != 1 || reply.Answer[0].(*D.A).A.String() != "203.0.113.99" {
+				t.Fatalf("unexpected DNS response: %s", reply)
+			}
+		})
 	}
 }

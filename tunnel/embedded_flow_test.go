@@ -2,6 +2,8 @@ package tunnel
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net"
 	"testing"
 	"time"
@@ -27,8 +29,8 @@ func TestEmbeddedFlowGateCancelsAndRejectsLateTrackers(t *testing.T) {
 	}
 	_ = right.SetReadDeadline(time.Now().Add(time.Second))
 	var b [1]byte
-	if _, err := right.Read(b[:]); err == nil {
-		t.Fatal("pending ingress not closed")
+	if _, err := right.Read(b[:]); !errors.Is(err, io.EOF) {
+		t.Fatalf("pending ingress was not closed: %v", err)
 	}
 	BeginEmbeddedFlows()
 	active := embeddedFlows.Load()

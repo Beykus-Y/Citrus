@@ -81,6 +81,14 @@ most one outstanding packet-flow batch at a time and uses a synchronous
 serialized output write, so it does not accumulate unbounded dispatch work.
 These limits are **not** a measurement of total Network Extension RSS.
 
+The iOS build intentionally uses the Mipstack configuration, without the
+`with_gvisor` build tag. Consequently the gVisor native stack and Tailscale
+outbound (which depends on that tag in Citrus) are not available in this
+iOS build. The external PacketFlow adapter itself accepts only Mipstack.
+This is not full upstream protocol parity. The adapter only uses public
+Network Extension APIs; no full App Store static-symbol audit of all linked
+dependencies has been performed.
+
 External packet mode requires Mipstack and static OS route lists; automatic
 route management, dynamic route-address-set, and platform-specific UID/MAC
 filters are not supported. Citrus rules still route TCP/UDP inside the core.
