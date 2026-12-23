@@ -511,14 +511,17 @@ func handleUDPConn(packet C.PacketAdapter) {
 	}
 
 	key := packet.Key()
+	var session *udpSession
 	sender, loaded := natTable.GetOrCreate(key, func() C.PacketSender {
+		session = newUDPSession(metadata)
 		sender := newPacketSender()
 		if sniffingEnable && snifferDispatcher.Enable() {
-			return snifferDispatcher.UDPSniff(packet, sender, newProtocolVerdict())
+			return session.wrap(snifferDispatcher.UDPSniff(packet, sender, newProtocolVerdict()))
 		}
-		return sender
+		return session.wrap(sender)
 	})
 	if !loaded {
+		session.open()
 		dial := func() (C.PacketConn, C.WriteBackProxy, error) {
 			originMetadata := metadata  // save origin metadata
 			metadata = metadata.Clone() // don't modify PacketAdapter's metadata
@@ -558,18 +561,23 @@ func handleUDPConn(packet C.PacketAdapter) {
 			logMetadata(metadata, rule, rawPc)
 
 			pc := statistic.NewUDPTrackerAdmitted(rawPc, statistic.DefaultManager, metadata, rule, 0, 0, admission)
+			if !session.attach(pc, metadata) {
+				_ = pc.Close()
+				return nil, nil, errUDPSessionClosed
+			}
 
 			sender.AddMapping(originMetadata, dialMetadata)
 			oAddrPort := dialMetadata.AddrPort()
 			writeBackProxy := nat.NewWriteBackProxy(packet)
 
-			go handleUDPToLocal(writeBackProxy, pc, sender, key, oAddrPort)
+			go handleUDPToLocal(writeBackProxy, pc, sender, key, oAddrPort, session)
 			return pc, writeBackProxy, nil
 		}
 
 		go func() {
 			pc, proxy, err := dial()
 			if err != nil {
+				session.release()
 				sender.Close()
 				natTable.Delete(key)
 				return
