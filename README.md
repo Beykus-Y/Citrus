@@ -105,4 +105,9 @@ The project builds on work from [Dreamacro](https://github.com/Dreamacro/clash),
 [WireGuard](https://github.com/WireGuard/wireguard-go), and the other dependencies
 listed in [go.mod](go.mod).
 
-Citrus is distributed under the [GNU GPL-3.0 license](LICENSE).
+Citrus is distributed under the [GNU GPL-3.0 license](LICENSE). The license and notice
+files of the Go modules a release is built with, and of Go itself, are in
+`THIRD-PARTY-NOTICES.txt`: an asset of every release, and in the deb, rpm and pacman
+packages and the Docker images under `/usr/share/licenses/citrus/`. The Docker image
+made from `Dockerfile` also carries `GEODATA-NOTICES.txt` there, for the GeoIP and
+GeoSite files it comes with.
