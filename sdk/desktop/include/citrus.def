@@ -1,0 +1,21 @@
+LIBRARY citrus.dll
+EXPORTS
+    citrus_abi_version
+    citrus_free_string
+    citrus_version
+    citrus_state
+    citrus_initialize
+    citrus_validate_config
+    citrus_start
+    citrus_restart
+    citrus_update_config
+    citrus_stop
+    citrus_reset_network
+    citrus_proxies
+    citrus_rules
+    citrus_connections
+    citrus_traffic
+    citrus_logs
+    citrus_select_proxy
+    citrus_set_mode
+    citrus_close_connection

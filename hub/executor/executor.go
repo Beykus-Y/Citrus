@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -88,6 +89,17 @@ func ParseWithBytes(buf []byte) (*config.Config, error) {
 
 // ApplyConfig dispatch configure to all parts without ExternalController
 func ApplyConfig(cfg *config.Config, force bool) {
+	_ = applyConfig(cfg, force, false)
+}
+
+// ApplyEmbeddedConfig uses the existing core pipeline while propagating
+// provider startup failures. The library owns its process-local listeners;
+// unlike the executable it must never invoke iptables or UI auto-downloads.
+func ApplyEmbeddedConfig(cfg *config.Config) error {
+	return applyConfig(cfg, true, true)
+}
+
+func applyConfig(cfg *config.Config, force, embedded bool) error {
 	mux.Lock()
 	defer mux.Unlock()
 	log.SetLevel(cfg.General.LogLevel)
@@ -113,22 +125,30 @@ func ApplyConfig(cfg *config.Config, force bool) {
 	retireUsers(cfg.Listeners)
 	updateUserLimits(cfg.UserLimits)
 	updateTun(cfg.General) // tun should not care "force"
-	updateIPTables(cfg)
+	if !embedded {
+		updateIPTables(cfg)
+	}
 	updateTunnels(cfg.Tunnels)
 
 	tunnel.OnInnerLoading()
 
 	initInnerTcp()
-	loadProvider(cfg.Providers)
+	proxyErr := loadProvider(cfg.Providers)
 	closeRemovedWireGuardDevices(cfg.Proxies, cfg.Providers)
 	updateProfile(cfg)
-	loadProvider(cfg.RuleProviders)
+	ruleErr := loadProvider(cfg.RuleProviders)
 	runtime.GC()
 	tunnel.OnRunning()
-	updateUpdater(cfg)
+	if !embedded {
+		updateUpdater(cfg)
+	}
 
 	resolver.ResetConnection()
 	eventbus.PublishConfigReload(nil)
+	if embedded {
+		return errors.Join(proxyErr, ruleErr)
+	}
+	return nil
 }
 
 // updateUserLimits replaces the per-user limits with those of the
@@ -417,7 +437,8 @@ func updateRules(rules []C.Rule, subRules map[string][]C.Rule, ruleProviders map
 	tunnel.UpdateRules(rules, subRules, ruleProviders)
 }
 
-func loadProvider[T P.Provider](providers map[string]T) {
+func loadProvider[T P.Provider](providers map[string]T) error {
+	errCh := make(chan error, len(providers))
 	load := func(pv T) {
 		name := pv.Name()
 		if pv.VehicleType() == P.Compatible {
@@ -427,6 +448,7 @@ func loadProvider[T P.Provider](providers map[string]T) {
 		}
 
 		if err := pv.Initial(); err != nil {
+			errCh <- fmt.Errorf("provider %s: %w", name, err)
 			switch pv.Type() {
 			case P.Proxy:
 				{
@@ -452,6 +474,12 @@ func loadProvider[T P.Provider](providers map[string]T) {
 		}()
 	}
 	wg.Wait()
+	close(errCh)
+	var errs []error
+	for err := range errCh {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
 }
 
 func updateSniffer(snifferConfig *sniffer.Config) {

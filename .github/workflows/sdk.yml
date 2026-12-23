@@ -1,0 +1,211 @@
+name: Citrus SDK
+on:
+  push:
+    branches:
+      - dev
+      - main
+      - 'feat/citrus-sdk-*'
+    tags: ['v*']
+  pull_request:
+    branches: [main, dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sdk-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOTOOLCHAIN: local
+  GOMAXPROCS: 4
+
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      SKIP_INTEROP_TEST: 1
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - run: bash .github/scripts/setup-go.sh 1.26
+      - name: Existing core tests (no new SDK build requirement)
+        run: CGO_ENABLED=0 go test -mod=readonly -tags with_gvisor -count=1 ./...
+      - name: SDK tests under race detector
+        run: CGO_ENABLED=1 go test -mod=readonly -race -tags with_gvisor -count=1 ./sdk/...
+      - name: Core executable regression build
+        run: CGO_ENABLED=0 go build -mod=readonly -tags with_gvisor -trimpath -o "$RUNNER_TEMP/citrus" .
+
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-24.04, os: linux, arch: amd64, compiler: gcc-13}
+          - {runner: ubuntu-24.04-arm, os: linux, arch: arm64, compiler: gcc-13}
+          - {runner: macos-15, os: darwin, arch: arm64, compiler: clang}
+          - {runner: macos-26-intel, os: darwin, arch: amd64, compiler: clang}
+          - {runner: ubuntu-24.04, os: windows, arch: amd64, compiler: x86_64-w64-mingw32-clang}
+          - {runner: ubuntu-24.04, os: windows, arch: arm64, compiler: aarch64-w64-mingw32-clang}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - run: bash .github/scripts/setup-go.sh 1.26
+      - name: Pinned Windows cross compiler
+        if: matrix.os == 'windows'
+        run: bash scripts/sdk/setup-windows-cross.sh
+      - name: Pin Apple desktop SDK toolchain
+        if: matrix.os == 'darwin'
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
+          xcodebuild -version
+      - name: Compiler identity
+        env:
+          CC: ${{ matrix.compiler }}
+        run: |
+          "$CC" --version
+          go version
+      - name: Build and verify architecture
+        env:
+          GOOS: ${{ matrix.os }}
+          GOARCH: ${{ matrix.arch }}
+          CC: ${{ matrix.compiler }}
+        run: bash scripts/sdk/build-desktop.sh
+      - name: Build and run native smoke (Windows run below)
+        env:
+          GOOS: ${{ matrix.os }}
+          GOARCH: ${{ matrix.arch }}
+          CC: ${{ matrix.compiler }}
+        run: bash scripts/sdk/test-desktop.sh
+      - name: Package notices, source provenance and checksums
+        env:
+          CC: ${{ matrix.compiler }}
+        run: bash scripts/sdk/package.sh 'dist/desktop/${{ matrix.os }}-${{ matrix.arch }}' '${{ matrix.os }}/${{ matrix.arch }}' ./sdk/desktop
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Citrus-SDK-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/desktop/${{ matrix.os }}-${{ matrix.arch }}/
+          if-no-files-found: error
+
+  windows-smoke:
+    needs: [desktop]
+    # A failed unrelated matrix member must not suppress a Windows test. If
+    # either Windows artifact is missing, download-artifact fails this job.
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: windows-2025, arch: amd64}
+          - {runner: windows-11-arm, arch: arm64}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Citrus-SDK-windows-${{ matrix.arch }}
+          path: sdk-binaries
+      - name: Native Windows C example and checksum verification
+        shell: bash
+        run: |
+          cd sdk-binaries
+          sha256sum -c SHA256SUMS
+          state="$(mktemp -d)"
+          trap 'rm -rf "$state"' EXIT
+          ./smoke.exe "$(cygpath -w "$state")"
+      - name: Real loopback ABI integration (native x64 Python)
+        if: matrix.arch == 'amd64'
+        shell: bash
+        run: python sdk/desktop/tests/abi_test.py sdk-binaries
+
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - run: bash .github/scripts/setup-go.sh 1.26
+      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+        with:
+          distribution: temurin
+          java-version: '17.0.17+10'
+      - uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1.6.0
+        id: ndk
+        with:
+          ndk-version: r28c
+      - name: Ensure Android compile SDK 36
+        run: |
+          test -f "$ANDROID_HOME/platforms/android-36/android.jar" || sdkmanager 'platforms;android-36'
+      - name: Build Android AAR
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          export CITRUS_VERSION="$(bash scripts/sdk/version.sh)"
+          export CITRUS_SDK_VERSION="$CITRUS_VERSION"
+          bash scripts/sdk/build-android.sh
+      - name: Verify AAR native ABIs
+        run: python3 scripts/sdk/verify-artifacts.py android dist/android/Citrus.aar arm64-v8a armeabi-v7a x86_64 x86
+      - name: Compile Java API consumer against the generated AAR
+        run: bash scripts/sdk/test-android-api.sh
+      - name: Add notices and checksums
+        run: bash scripts/sdk/package.sh dist/android 'android/arm64 android/arm android/amd64 android/386' ./sdk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Citrus-SDK-Android
+          path: dist/android/
+          if-no-files-found: error
+
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - run: bash .github/scripts/setup-go.sh 1.26
+      - name: Select pinned Apple SDK toolchain
+        run: |
+          sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
+          xcodebuild -version
+      - name: Build XCFramework and validate architecture / example compilation
+        run: |
+          bash scripts/sdk/install-gomobile.sh
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          export CITRUS_VERSION="$(bash scripts/sdk/version.sh)"
+          export CITRUS_SDK_VERSION="$CITRUS_VERSION"
+          bash scripts/sdk/build-ios.sh
+          # DerivedData is intentionally not an SDK distributable. Retain the
+          # actual unsigned example builds only for optional manual testing.
+          for sdk in iphoneos iphonesimulator; do
+            mv "dist/ios/example-build-$sdk" "$RUNNER_TEMP/"
+            app="$RUNNER_TEMP/example-build-$sdk/Build/Products/Release-$sdk/CitrusDemo.app"
+            if [ -d "$app" ]; then
+              (cd "$(dirname "$app")" && zip -qry "$GITHUB_WORKSPACE/dist/ios/CitrusDemo-$sdk.zip" CitrusDemo.app)
+            fi
+          done
+          # Preserve framework symlinks and permissions across artifact transport.
+          (cd dist/ios && zip -qry Citrus.xcframework.zip Citrus.xcframework)
+          mv dist/ios/Citrus.xcframework "$RUNNER_TEMP/"
+      - name: Add notices and checksums
+        run: bash scripts/sdk/package.sh dist/ios 'ios/arm64 ios/amd64' ./sdk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Citrus-SDK-iOS
+          path: dist/ios/
+          if-no-files-found: error
+
+  source:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - name: Corresponding source snapshot
+        run: |
+          mkdir -p dist/source
+          git archive --format=tar.gz --prefix=Citrus/ -o dist/source/Citrus-source.tar.gz HEAD
+          git rev-parse HEAD > dist/source/SOURCE-COMMIT
+          python3 scripts/sdk/checksums.py dist/source
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Citrus-SDK-source
+          path: dist/source/
+          if-no-files-found: error

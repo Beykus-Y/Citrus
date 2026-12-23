@@ -14,10 +14,11 @@ import (
 var (
 	logCh  = make(chan Event)
 	source = observable.NewObservable[Event](logCh)
-	level  = INFO
+	level  atomic.Int32
 )
 
 func init() {
+	level.Store(int32(INFO))
 	log.SetOutput(os.Stdout)
 	log.SetLevel(log.DebugLevel)
 	log.SetFormatter(newFormatter(format, timestampFormat))
@@ -84,7 +85,7 @@ var (
 // subscriber. A caller that builds expensive arguments for a line can check
 // it first.
 func Enabled(l LogLevel) bool {
-	return l >= level || subscribers.Load() > 0
+	return l >= Level() || subscribers.Load() > 0
 }
 
 func Subscribe() observable.Subscription[Event] {
@@ -107,15 +108,15 @@ func UnSubscribe(sub observable.Subscription[Event]) {
 }
 
 func Level() LogLevel {
-	return level
+	return LogLevel(level.Load())
 }
 
 func SetLevel(newLevel LogLevel) {
-	level = newLevel
+	level.Store(int32(newLevel))
 }
 
 func print(data Event) {
-	if data.LogLevel < level {
+	if data.LogLevel < Level() {
 		return
 	}
 

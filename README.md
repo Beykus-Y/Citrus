@@ -87,6 +87,19 @@ The separate `test/` module contains integration tests that require their extern
 services and Docker fixtures. CI disables optional external interoperability tests
 with `SKIP_INTEROP_TEST=1`.
 
+## SDK for app developers
+
+Embed the same Citrus engine rather than spawning the standalone executable.
+The SDK provides Android AAR, iOS XCFramework and desktop shared-library
+builds with a stable C ABI. See the [integration guide in English](docs/sdk/README.en.md)
+or [Russian](docs/sdk/README.ru.md), and the [C header](sdk/desktop/include/citrus.h)
+for desktop consumers. SDK builds and test results are published as artifacts
+of the **Citrus SDK** workflow. Compilation does not certify device VPN behavior;
+the host app owns OS permissions, VPN lifecycle and its data.
+
+Applications using the library should credit **Powered by Citrus** and follow
+the GPL-3.0 distribution obligations described in the integration guide.
+
 ## Updates
 
 Core updates download Citrus assets from this repository.

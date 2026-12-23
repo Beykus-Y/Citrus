@@ -134,7 +134,30 @@ func checkTunName(tunName string) (ok bool) {
 	return true
 }
 
-func New(options LC.Tun, tunnel C.Tunnel, additions ...inbound.Addition) (l *Listener, err error) {
+func New(options LC.Tun, tunnel C.Tunnel, additions ...inbound.Addition) (*Listener, error) {
+	return newListener(options, tunnel, nil, additions...)
+}
+
+// NewWithDevice creates a raw-IP TUN stack using an externally supplied packet
+// device. Network settings (addresses, routes and DNS) belong to the embedding
+// application; no native TUN is opened, and no system routes are installed.
+// It takes ownership of device even if construction fails. Close must be idempotent.
+func NewWithDevice(options LC.Tun, tunnel C.Tunnel, device tun.Tun) (*Listener, error) {
+	if device == nil {
+		return nil, E.New("packet device is nil")
+	}
+	if options.AutoRoute || options.AutoDetectInterface || options.AutoRedirect || options.FileDescriptor != 0 || options.Stack != C.TunMips || options.GSO || options.RecvMsgX || options.SendMsgX {
+		_ = device.Close()
+		return nil, E.New("external packet device requires mips stack and host-owned network settings")
+	}
+	l, err := newListener(options, tunnel, device)
+	if err != nil {
+		_ = device.Close()
+	}
+	return l, err
+}
+
+func newListener(options LC.Tun, tunnel C.Tunnel, device tun.Tun, additions ...inbound.Addition) (l *Listener, err error) {
 	if len(additions) == 0 {
 		additions = []inbound.Addition{
 			inbound.WithInName("DEFAULT-TUN"),
@@ -155,7 +178,9 @@ func New(options LC.Tun, tunnel C.Tunnel, additions ...inbound.Addition) (l *Lis
 		options.GSOMaxSize = 65536
 	}
 	tunName := options.Device
-	if options.FileDescriptor == 0 && (tunName == "" || !checkTunName(tunName)) {
+	if device != nil {
+		tunName = "sdk-packetflow"
+	} else if options.FileDescriptor == 0 && (tunName == "" || !checkTunName(tunName)) {
 		tunName = CalculateInterfaceName(InterfaceName)
 		options.Device = tunName
 	}
@@ -336,9 +361,10 @@ func New(options LC.Tun, tunnel C.Tunnel, additions ...inbound.Addition) (l *Lis
 		handler: handler,
 		tunName: tunName,
 	}
+	created := l
 	defer func() {
 		if err != nil {
-			l.Close()
+			created.Close()
 			l = nil
 		}
 	}()
@@ -487,12 +513,15 @@ func New(options LC.Tun, tunnel C.Tunnel, additions ...inbound.Addition) (l *Lis
 		err = E.Cause(err, "build android rules")
 		return
 	}
-	tunIf, err := tunNew(tunOptions)
-	if err != nil {
-		err = E.Cause(err, "configure tun interface")
-		return
+	tunIf := device
+	if tunIf == nil {
+		tunIf, err = tunNew(tunOptions)
+		if err != nil {
+			err = E.Cause(err, "configure tun interface")
+			return
+		}
+		l.forwardingCheck = startForwardingCheck(l)
 	}
-	l.forwardingCheck = startForwardingCheck(l)
 
 	l.dnsServerIp = dnsServerIp
 	// after tun.New sing-tun has set DNS to TUN interface

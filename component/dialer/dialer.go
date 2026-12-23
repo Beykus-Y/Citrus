@@ -106,8 +106,8 @@ func listenConfig(network, address string, rAddrPort netip.AddrPort, opt option)
 	if opt.addrReuse {
 		addrReuseToListenConfig(lc)
 	}
-	if DefaultSocketHook != nil { // ignore interfaceName, routingMark when DefaultSocketHook not null (in CMFA)
-		socketHookToListenConfig(lc)
+	if hook := activeSocketHook(); hook != nil { // embedded clients supply socket routing
+		socketHookToListenConfig(lc, hook)
 	} else {
 		if opt.interfaceName == "" {
 			opt.interfaceName = DefaultInterface.Load()
@@ -163,8 +163,8 @@ func dialContext(ctx context.Context, network string, destination netip.Addr, po
 	keepalive.SetNetDialer(dialer)
 	mptcp.SetNetDialer(dialer, opt.mpTcp)
 
-	if DefaultSocketHook != nil { // ignore interfaceName, routingMark and tfo when DefaultSocketHook not null (in CMFA)
-		socketHookToToDialer(dialer)
+	if hook := activeSocketHook(); hook != nil { // embedded clients supply socket routing
+		socketHookToToDialer(dialer, hook)
 	} else {
 		if opt.interfaceName == "" {
 			opt.interfaceName = DefaultInterface.Load()
@@ -199,8 +199,8 @@ func dialContext(ctx context.Context, network string, destination netip.Addr, po
 
 func ICMPControl(destination netip.Addr) func(network, address string, conn syscall.RawConn) error {
 	return func(network, address string, conn syscall.RawConn) error {
-		if DefaultSocketHook != nil {
-			return DefaultSocketHook(network, address, conn)
+		if hook := activeSocketHook(); hook != nil {
+			return hook(network, address, conn)
 		}
 		dialer := &net.Dialer{}
 		interfaceName := DefaultInterface.Load()
