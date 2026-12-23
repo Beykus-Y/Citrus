@@ -9,13 +9,21 @@
 # the release, then put the new version and digest here
 # (`gh release view build -R MetaCubeX/go --json assets`).
 #
+# Their build workflow rebuilds every version on each push to their readme
+# branch, so a new digest does not always mean a new Go release: on
+# 2026-12-23 adding a go1.28rc1 build rebuilt go1.26.12 from the same tag and
+# patch. Go builds are reproducible, so such a rebuild can be checked: build
+# the tag with the release's go1.26.patch as their build.yml does (GOOS and
+# GOARCH set, CGO_ENABLED=0, make.bash), pack it the same way and compare
+# the files with the archive's.
+#
 # loong64-abi1 is the Go 1.26.0 toolchain that builds for the old LoongArch
 # ABI (the loong64-abi1 release target); it only runs on linux-amd64.
 # MetaCubeX/loongarch64-golang has no newer 1.26.x release yet (2026-10-17).
-1.26 linux-amd64 go1.26.12 https://github.com/MetaCubeX/go/releases/download/build/go1.26.linux-amd64.tar.gz 394bf1891f09aeae357f53a6bd171f989e8561029a8f48f2337565027950c86b
-1.26 linux-arm64 go1.26.12 https://github.com/MetaCubeX/go/releases/download/build/go1.26.linux-arm64.tar.gz b6f4971243884ab4b9f4c55d366faf16afa8b59567169682c83ad0feec006678
-1.26 darwin-amd64 go1.26.12 https://github.com/MetaCubeX/go/releases/download/build/go1.26.darwin-amd64.tar.gz 050cb2d16a8b8a4c3c59dc0c1a619a24586cacd1616c54bc0506521850104818
-1.26 darwin-arm64 go1.26.12 https://github.com/MetaCubeX/go/releases/download/build/go1.26.darwin-arm64.tar.gz 7974fddf39bfa24c3d5e71968821d8676996faf6f835b21a5d49ee2b64ac41ef
-1.26 windows-amd64 go1.26.12 https://github.com/MetaCubeX/go/releases/download/build/go1.26.windows-amd64.zip b35d43e1df1b351b404821565a699f2a37df2534c224956b947fe1fc2dbd1d77
-1.26 windows-arm64 go1.26.12 https://github.com/MetaCubeX/go/releases/download/build/go1.26.windows-arm64.zip 3d89a7ced3b6090384730ff8872fc96d97514245016023fbadd0137405d97480
+1.26 linux-amd64 go1.26.12 https://github.com/MetaCubeX/go/releases/download/build/go1.26.linux-amd64.tar.gz 2f42c163041795a02dea5483d68bd262c38e3e756ba65647af058c271eee8939
+1.26 linux-arm64 go1.26.12 https://github.com/MetaCubeX/go/releases/download/build/go1.26.linux-arm64.tar.gz b278e58141a13496e4ed6db55e92d41b507e19d8b7af191d7cfd50282dffb9c5
+1.26 darwin-amd64 go1.26.12 https://github.com/MetaCubeX/go/releases/download/build/go1.26.darwin-amd64.tar.gz b612fd4765f53367c46b4341c409c9020e43b1bb29dc3fcf84cbdbcb51b349c6
+1.26 darwin-arm64 go1.26.12 https://github.com/MetaCubeX/go/releases/download/build/go1.26.darwin-arm64.tar.gz 9b1ba0c0c68aa59ed2aac85ab24bbd265ee7161966b5d0db8591130c8c87f807
+1.26 windows-amd64 go1.26.12 https://github.com/MetaCubeX/go/releases/download/build/go1.26.windows-amd64.zip f0efcaeb1dc87c82f2bf9afc0a0d955ebaff226fab24cc2cfb04d9b39072978f
+1.26 windows-arm64 go1.26.12 https://github.com/MetaCubeX/go/releases/download/build/go1.26.windows-arm64.zip 581ca55870001c3781a93b05eab66214f278b4c4838f46a9b3904cc8f4e65528
 loong64-abi1 linux-amd64 go1.26.0 https://github.com/MetaCubeX/loongarch64-golang/releases/download/1.26.0/go1.26.0.linux-amd64.tar.gz 46af28946a57d4a33fe7b478728267f0fb734d893b2d857dbcd485aa7cb08974
