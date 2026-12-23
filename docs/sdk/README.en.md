@@ -145,7 +145,8 @@ are installed, and release the bridge on stop. Forward path changes to the
 core. The calling app manages entitlements, VPN configuration and user consent.
 Swift and Objective-C callers use the generated framework interface.
 
-Build on macOS with Xcode 16.4 and the pinned Go toolchain:
+Build on macOS with Xcode 16.4 or newer and the pinned Go toolchain. CI uses
+`macos-26` (ARM64) and pins Xcode 26.3:
 
 ```sh
 bash scripts/sdk/install-gomobile.sh
@@ -226,7 +227,7 @@ Use the exact Go archive/checksum in `.github/go-toolchains.txt` via
 `.github/scripts/setup-go.sh 1.26` on Actions, and the pinned gomobile
 installer in `scripts/sdk/install-gomobile.sh`. Go module versions and
 checksums are locked in `go.mod` / `go.sum`; build with `-mod=readonly`.
-CI records compiler and target versions (GCC 13 on Ubuntu 24.04, Xcode 26.3 for desktop macOS, checksum-pinned LLVM-MinGW on Windows builds), outputs binary architecture checks
+CI records compiler and target versions (GCC 13 on Ubuntu 24.04, Xcode 26.3 for Apple builds, checksum-pinned LLVM-MinGW on Windows builds), outputs binary architecture checks
 and uses the source commit time for the desktop build metadata. Platform
 SDKs and runner image revisions can affect binary bytes; do not assume
 bit-for-bit identity across different toolchain installations.
