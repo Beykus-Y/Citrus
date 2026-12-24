@@ -11,6 +11,8 @@ import (
 	P "github.com/metacubex/mihomo/constant/provider"
 	LC "github.com/metacubex/mihomo/listener/config"
 
+	tun "github.com/metacubex/sing-tun"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -77,4 +79,22 @@ func TestStartStackFailureClosedByListener(t *testing.T) {
 	require.Error(t, l.startStack(stack))
 	require.NoError(t, l.Close())
 	assert.True(t, stack.closed, "a stack whose Start failed must still be closed")
+}
+
+// The Android native callback can require privileged package metadata.
+// The same selection runs on every OS so it can also be exercised on CI Linux.
+func TestExternalDeviceNeverRequiresAndroidPackageDB(t *testing.T) {
+	type supplied struct{ tun.Tun }
+	denied := errors.New("package DB inaccessible")
+	calls := 0
+	native := func(*tun.Options) error { calls++; return denied }
+	if err := prepareAndroidTunRules(supplied{}, &tun.Options{}, native); err != nil || calls != 0 {
+		t.Fatalf("external TUN consulted native state: %v / %d", err, calls)
+	}
+	if err := prepareAndroidTunRules(supplied{}, &tun.Options{IncludePackage: []string{"example.app"}}, native); err == nil || calls != 0 {
+		t.Fatal("package rules on an already established TUN must fail explicitly")
+	}
+	if err := prepareAndroidTunRules(nil, &tun.Options{}, native); !errors.Is(err, denied) || calls != 1 {
+		t.Fatal("native TUN must preserve the CLI's rule preparation")
+	}
 }

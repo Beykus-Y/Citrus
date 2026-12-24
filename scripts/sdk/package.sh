@@ -11,7 +11,7 @@ test -d "$out"
 export GOTOOLCHAIN=local
 cp LICENSE "$out/LICENSE"
 cp docs/sdk/README.en.md docs/sdk/README.ru.md "$out/"
-commit="$(git rev-parse HEAD)"
+commit="$(bash scripts/sdk/metadata.sh commit)"
 test -s "$out/VERSION" || { echo "missing build VERSION" >&2; exit 1; }
 test -s "$out/SOURCE-COMMIT" || { echo "missing build SOURCE-COMMIT" >&2; exit 1; }
 if [[ "$(cat "$out/SOURCE-COMMIT")" != "$commit" ]]; then

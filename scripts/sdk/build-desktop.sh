@@ -22,7 +22,7 @@ mkdir -p "$out/include"
 version="$(bash scripts/sdk/version.sh)"
 # Use the source commit time instead of the current time; both build flags and
 # Go dependencies are fixed per source tree. Native compiler/SDK may differ.
-buildtime="$(git show -s --format=%cI HEAD)"
+buildtime="$(bash scripts/sdk/metadata.sh time)"
 go build -mod=readonly -tags with_gvisor -trimpath -buildvcs=false \
     -buildmode=c-shared \
     -ldflags "-s -w -buildid= -X github.com/metacubex/mihomo/constant.Version=$version -X github.com/metacubex/mihomo/constant.BuildTime=$buildtime" \
@@ -38,5 +38,5 @@ if [[ "$GOOS" == windows ]]; then cp sdk/desktop/include/citrus.def "$out/includ
 cp sdk/desktop/examples/smoke.c "$out/"
 cp LICENSE "$out/"
 echo "$version" > "$out/VERSION"
-git rev-parse HEAD > "$out/SOURCE-COMMIT"
+bash scripts/sdk/metadata.sh commit > "$out/SOURCE-COMMIT"
 python3 scripts/sdk/verify-artifacts.py desktop "$out/$lib" "$GOOS" "$GOARCH"

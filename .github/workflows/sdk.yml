@@ -71,7 +71,22 @@ jobs:
           GOOS: ${{ matrix.os }}
           GOARCH: ${{ matrix.arch }}
           CC: ${{ matrix.compiler }}
-        run: bash scripts/sdk/build-desktop.sh
+        shell: bash
+        run: |
+          if [[ "$GOOS/$GOARCH" == linux/amd64 ]]; then
+            # This job's actual deliverable must build from the exported tree.
+            temp="$(mktemp -d)"
+            bash scripts/sdk/source-archive.sh "$temp/source.tar.gz"
+            tar -xzf "$temp/source.tar.gz" -C "$temp"
+            for field in commit time version; do
+              [[ "$(bash "$temp/Citrus/scripts/sdk/metadata.sh" "$field")" == "$(bash scripts/sdk/metadata.sh "$field")" ]]
+            done
+            (cd "$temp/Citrus" && test ! -e .git && bash scripts/sdk/build-desktop.sh)
+            mkdir -p dist/desktop
+            cp -R "$temp/Citrus/dist/desktop/linux-amd64" dist/desktop/
+          else
+            bash scripts/sdk/build-desktop.sh
+          fi
       - name: Build ABI example and run where native (Windows run below)
         env:
           GOOS: ${{ matrix.os }}
@@ -217,7 +232,7 @@ jobs:
       - name: Corresponding source snapshot
         run: |
           mkdir -p dist/source
-          git archive --format=tar.gz --prefix=Citrus/ -o dist/source/Citrus-source.tar.gz HEAD
+          bash scripts/sdk/source-archive.sh dist/source/Citrus-source.tar.gz
           git rev-parse HEAD > dist/source/SOURCE-COMMIT
           python3 scripts/sdk/checksums.py dist/source
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

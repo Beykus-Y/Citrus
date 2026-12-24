@@ -5,6 +5,8 @@ import (
 	"net"
 	"sync"
 	"sync/atomic"
+
+	"github.com/metacubex/mihomo/component/nat"
 )
 
 // The standalone CLI never installs this gate. In-process SDK users can
@@ -13,6 +15,7 @@ import (
 var embeddedFlows atomic.Pointer[embeddedFlowRun]
 
 type embeddedFlowRun struct {
+	udp     nat.Table
 	ctx     context.Context
 	cancel  context.CancelFunc
 	mu      sync.Mutex
@@ -31,6 +34,15 @@ func EndEmbeddedFlows() {
 	if r := embeddedFlows.Load(); r != nil {
 		r.stop()
 	}
+}
+
+// Keep an old UDP sender and its deferred cleanup on the old table even if
+// a new generation immediately reuses the same client address.
+func (r *embeddedFlowRun) udpTable() *nat.Table {
+	if r == nil {
+		return natTable
+	}
+	return &r.udp
 }
 
 func (r *embeddedFlowRun) context() context.Context {

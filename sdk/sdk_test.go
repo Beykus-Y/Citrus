@@ -1,6 +1,7 @@
 package sdk
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -10,8 +11,16 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/metacubex/mihomo/component/eventbus"
+	C "github.com/metacubex/mihomo/constant"
+	LC "github.com/metacubex/mihomo/listener/config"
+	"github.com/metacubex/mihomo/listener/sing_tun"
+	"github.com/metacubex/mihomo/tunnel"
+	tun "github.com/metacubex/sing-tun"
 )
 
 func TestMain(m *testing.M) {
@@ -232,4 +241,81 @@ func TestConcurrentPublicReadAPIs(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+func TestNamedTUNRejectedBeforeStartAndReload(t *testing.T) {
+	defer Stop()
+	base := yamlFor(pickPort(t))
+	for _, fd := range []string{"", ", file-descriptor: 123"} {
+		bad := base + "listeners: [{name: extra, type: tun" + fd + "}]\n"
+		for _, validate := range []func() error{func() error { return ValidateConfig(bad) }, func() error { return Start(bad, -1) }} {
+			if err := validate(); err == nil || !strings.Contains(err.Error(), "named TUN") {
+				t.Fatalf("unexpected result for named TUN: %v", err)
+			}
+		}
+	}
+	if err := Start(base, -1); err != nil {
+		t.Fatal(err)
+	}
+	bad := base + "listeners: [{name: extra, type: tun, file-descriptor: 123}]\n"
+	if err := UpdateConfig(bad); err == nil || State() != "running" {
+		t.Fatal("bad live update not rejected before applying")
+	}
+	if err := Restart(bad, -1); err == nil || State() != "running" {
+		t.Fatal("bad restart discarded running engine")
+	}
+}
+
+func TestFailedTunDoesNotPublishReadyOrAdmitTraffic(t *testing.T) {
+	defer Stop()
+	mask, err := eventbus.ParseTypes(eventbus.TypeConfigReload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := eventbus.Subscribe(mask, 8)
+	defer events.Close()
+	var hits atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		fmt.Fprint(w, "unexpected")
+	}))
+	defer target.Close()
+	port := pickPort(t)
+	proxyURL, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", port))
+	tr := &http.Transport{Proxy: http.ProxyURL(proxyURL)}
+	defer tr.CloseIdleConnections()
+	client := &http.Client{Transport: tr, Timeout: time.Second}
+	conf := yamlFor(port) + "dns: {enable: true, nameserver: [127.0.0.1]}\ntun: {enable: true, mtu: 1500}\n"
+	openErr := errors.New("injected TUN startup failure")
+	called := false
+	err = startWithDevice(conf, &packetDevice{}, func(_ LC.Tun, _ C.Tunnel, _ tun.Tun) (*sing_tun.Listener, error) {
+		called = true
+		if tunnel.Status() == tunnel.Running {
+			t.Error("admitted external flows before open")
+		}
+		select {
+		case e := <-events.C():
+			t.Errorf("premature reload: %v", e)
+		default:
+		}
+		if resp, e := client.Get(target.URL); e == nil {
+			resp.Body.Close()
+			// A bound proxy may report a local 502 when intake is closed.
+			if resp.StatusCode < 400 {
+				t.Errorf("proxy returned %d before TUN ready", resp.StatusCode)
+			}
+		}
+		return nil, openErr
+	})
+	if !called || !errors.Is(err, openErr) || State() != "stopped" || hits.Load() != 0 {
+		t.Fatalf("called=%v state=%s forwarded=%d err=%v", called, State(), hits.Load(), err)
+	}
+	select {
+	case e := <-events.C():
+		if r, ok := e.Data.(eventbus.ConfigReload); !ok || r.Status != eventbus.StatusError || !strings.Contains(r.Error, openErr.Error()) {
+			t.Fatalf("reload: %#v", e)
+		}
+	default:
+		t.Fatal("no failed reload event")
+	}
 }

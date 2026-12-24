@@ -114,6 +114,11 @@ func parseConfig(yaml string) (*config.Config, error) {
 	if raw.Tun.FileDescriptor != 0 {
 		return nil, errors.New("pass the platform TUN descriptor in Start, not YAML")
 	}
+	for _, listener := range raw.Listeners {
+		if listener["type"] == "tun" {
+			return nil, errors.New("named TUN listeners are not supported in embedded mode; use the top-level tun and platform SDK")
+		}
+	}
 	// The upstream parser supplies a non-empty default UI download URL even
 	// when the YAML omits the entire controller. It is harmless in embedded
 	// mode (ApplyEmbeddedConfig never starts the UI updater). Reject only an
@@ -307,14 +312,12 @@ func startLocked(cfg *config.Config, device tun.Tun, open func(LC.Tun, C.Tunnel,
 	statistic.DefaultManager.ResetStatistic()
 	configActive = cfg
 	tunnel.BeginEmbeddedFlows()
-	if err := applyLocked(cfg); err != nil {
-		if device != nil {
-			_ = device.Close()
+	// Keep external intake suspended (only internal provider loads can run)
+	// until the entire configuration, including the host device, is ready.
+	err := executor.ApplyEmbeddedConfig(cfg, func() error {
+		if !options.Enable {
+			return nil
 		}
-		stopErr := stopLocked()
-		return errors.Join(err, stopErr)
-	}
-	if options.Enable {
 		var l *sing_tun.Listener
 		var err error
 		if device != nil {
@@ -323,18 +326,18 @@ func startLocked(cfg *config.Config, device tun.Tun, open func(LC.Tun, C.Tunnel,
 			l, err = sing_tun.New(options, tunnel.Tunnel)
 		}
 		if err != nil {
-			if device != nil {
-				_ = device.Close()
-			}
-			return errors.Join(fmt.Errorf("start TUN: %w", err), stopLocked())
+			return fmt.Errorf("start TUN: %w", err)
 		}
 		activeTun = l
+		return nil
+	})
+	if err != nil {
+		if device != nil {
+			_ = device.Close()
+		}
+		return errors.Join(err, stopLocked())
 	}
 	return nil
-}
-
-func applyLocked(cfg *config.Config) error {
-	return executor.ApplyEmbeddedConfig(cfg)
 }
 
 // UpdateConfig parses first, then applies the new config through the core. A
@@ -371,7 +374,7 @@ func UpdateConfig(yaml string) error {
 	old := configActive
 	cfg.General.Tun = LC.Tun{}
 	configActive = cfg
-	if err = applyLocked(cfg); err != nil {
+	if err = executor.ApplyEmbeddedConfig(cfg, nil); err != nil {
 		closeCandidate(old)
 		return errors.Join(err, stopLocked())
 	}

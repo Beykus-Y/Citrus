@@ -34,6 +34,11 @@ desktop's `citrus_abi_version()` is independent of the core version. The
 workflow uploads immutable Actions artifacts, not automatic public releases.
 Inspect each run: a failed platform job may not have an artifact.
 
+The corresponding source artifact contains `SDK-SOURCE-INFO` inside the tarball.
+Keep it alongside `go.mod` to build without a Git checkout. Named TUN listeners
+are rejected in embedded mode; use the top-level TUN and supply the platform
+device through the SDK. Apply Android app filters in `VpnService.Builder`.
+
 ## Shared API and lifecycle
 
 Go package: `github.com/metacubex/mihomo/sdk`. The mobile bindings expose the

@@ -89,17 +89,17 @@ func ParseWithBytes(buf []byte) (*config.Config, error) {
 
 // ApplyConfig dispatch configure to all parts without ExternalController
 func ApplyConfig(cfg *config.Config, force bool) {
-	_ = applyConfig(cfg, force, false)
+	_ = applyConfig(cfg, force, false, nil)
 }
 
 // ApplyEmbeddedConfig uses the existing core pipeline while propagating
 // provider startup failures. The library owns its process-local listeners;
 // unlike the executable it must never invoke iptables or UI auto-downloads.
-func ApplyEmbeddedConfig(cfg *config.Config) error {
-	return applyConfig(cfg, true, true)
+func ApplyEmbeddedConfig(cfg *config.Config, beforeRunning func() error) error {
+	return applyConfig(cfg, true, true, beforeRunning)
 }
 
-func applyConfig(cfg *config.Config, force, embedded bool) error {
+func applyConfig(cfg *config.Config, force, embedded bool, beforeRunning func() error) error {
 	mux.Lock()
 	defer mux.Unlock()
 	log.SetLevel(cfg.General.LogLevel)
@@ -141,7 +141,11 @@ func applyConfig(cfg *config.Config, force, embedded bool) error {
 	if embedded {
 		// Keep the data plane closed if a provider or listener failed. The
 		// SDK will tear the partially applied configuration down.
-		if err := errors.Join(proxyErr, ruleErr, CheckEmbeddedListeners(cfg)); err != nil {
+		err := errors.Join(proxyErr, ruleErr, CheckEmbeddedListeners(cfg))
+		if err == nil && beforeRunning != nil {
+			err = beforeRunning()
+		}
+		if err != nil {
 			tunnel.OnSuspend()
 			eventbus.PublishConfigReload(err)
 			return err

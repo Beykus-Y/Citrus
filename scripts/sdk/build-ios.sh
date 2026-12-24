@@ -7,8 +7,8 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 xcodebuild -version
 ROOT="$PWD"
 version="${CITRUS_SDK_VERSION:-$(bash "$ROOT/scripts/sdk/version.sh")}"
-commit="$(git rev-parse HEAD)"
-buildtime="$(git log -1 --format=%cI)"
+commit="$(bash scripts/sdk/metadata.sh commit)"
+buildtime="$(bash scripts/sdk/metadata.sh time)"
 out="$ROOT/dist/ios"
 mkdir -p "$out"
 export GOTOOLCHAIN=local GOWORK=off

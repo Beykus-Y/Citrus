@@ -5,8 +5,11 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/netip"
 	"testing"
 	"time"
+
+	C "github.com/metacubex/mihomo/constant"
 )
 
 func TestEmbeddedFlowGateCancelsAndRejectsLateTrackers(t *testing.T) {
@@ -43,5 +46,61 @@ func TestEmbeddedFlowGateCancelsAndRejectsLateTrackers(t *testing.T) {
 	admitted := false
 	if !active.admitTracker(func() { admitted = true }) || !admitted {
 		t.Fatal("new run rejected tracker")
+	}
+}
+
+type gatedUDPPacket struct {
+	C.UDPPacket
+	captured, resume chan struct{}
+	result           chan string
+}
+
+func (p *gatedUDPPacket) LocalAddr() net.Addr {
+	close(p.captured)
+	<-p.resume
+	return &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 31212}
+}
+func (p *gatedUDPPacket) Drop() { p.result <- "dropped" }
+
+type reportingSender struct {
+	C.PacketSender
+	result chan string
+}
+
+func (s reportingSender) Send(C.PacketAdapter) { s.result <- "forwarded" }
+
+func TestUDPHandoffDoesNotAdoptNextEmbeddedGeneration(t *testing.T) {
+	previous := status.Load()
+	defer func() { status.Store(previous); EndEmbeddedFlows(); embeddedFlows.Store(nil) }()
+	BeginEmbeddedFlows()
+	OnRunning()
+	p := &gatedUDPPacket{captured: make(chan struct{}), resume: make(chan struct{}), result: make(chan string, 2)}
+	metadata := &C.Metadata{Type: C.SOCKS5, DstIP: netip.MustParseAddr("127.0.0.1"), DstPort: 53}
+	old := embeddedFlows.Load()
+	go Tunnel.HandleUDPPacket(p, metadata)
+	select {
+	case <-p.captured:
+	case <-time.After(5 * time.Second):
+		t.Fatal("never entered UDP handoff")
+	}
+	// Finish the same Stop/Begin sequence used by restart and ResetNetwork
+	// while the ingress goroutine still owns the old packet.
+	EndEmbeddedFlows()
+	BeginEmbeddedFlows()
+	fresh := embeddedFlows.Load()
+	key := "127.0.0.1:31212"
+	fresh.udpTable().GetOrCreate(key, func() C.PacketSender { return reportingSender{result: p.result} })
+	old.udpTable().Delete(key)
+	close(p.resume)
+	select {
+	case got := <-p.result:
+		if got != "dropped" {
+			t.Fatalf("stale packet %s", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("stale packet was not released")
+	}
+	if _, found := fresh.udpTable().GetOrCreate(key, func() C.PacketSender { return nil }); !found {
+		t.Fatal("late old-session cleanup deleted the new session")
 	}
 }

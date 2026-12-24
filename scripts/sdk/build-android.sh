@@ -25,8 +25,8 @@ mkdir -p "$GOBIN"
 bash "$ROOT/scripts/sdk/install-gomobile.sh"
 prepare_citrus_mobile_module "$ROOT" "$WORK/module"
 VERSION="${CITRUS_SDK_VERSION:-$(cd "$ROOT" && bash scripts/sdk/version.sh)}"
-BUILDTIME="$(git -C "$ROOT" log -1 --format=%cI)"
-SOURCE_COMMIT="$(git -C "$ROOT" rev-parse HEAD)"
+BUILDTIME="$(bash "$ROOT/scripts/sdk/metadata.sh" time)"
+SOURCE_COMMIT="$(bash "$ROOT/scripts/sdk/metadata.sh" commit)"
 (
  cd "$WORK/module"
  export GOFLAGS=-mod=mod

@@ -41,7 +41,7 @@ const (
 var (
 	status        = atomic.NewInt32Enum(Suspend)
 	udpInit       sync.Once
-	udpQueues     []chan C.PacketAdapter
+	udpQueues     []chan queuedUDP
 	natTable      = nat.New()
 	rules         []C.Rule
 	listeners     = make(map[string]C.InboundListener)
@@ -89,17 +89,21 @@ func initUDP() {
 		numUDPWorkers = num
 	}
 
-	udpQueues = make([]chan C.PacketAdapter, numUDPWorkers)
+	udpQueues = make([]chan queuedUDP, numUDPWorkers)
 	for i := 0; i < numUDPWorkers; i++ {
-		queue := make(chan C.PacketAdapter, queueCapacity)
+		queue := make(chan queuedUDP, queueCapacity)
 		udpQueues[i] = queue
 		go processUDP(queue)
 	}
 }
 
 func (t tunnel) HandleUDPPacket(packet C.UDPPacket, metadata *C.Metadata) {
+	run := embeddedFlows.Load()
+	if run != nil && (run.context().Err() != nil || !isHandle(metadata.Type)) {
+		packet.Drop()
+		return
+	}
 	udpInit.Do(initUDP)
-
 	packetAdapter := C.NewPacketAdapter(packet, metadata)
 	key := packetAdapter.Key()
 
@@ -107,14 +111,14 @@ func (t tunnel) HandleUDPPacket(packet C.UDPPacket, metadata *C.Metadata) {
 	queueNo := uint(hash) % uint(len(udpQueues))
 
 	select {
-	case udpQueues[queueNo] <- packetAdapter:
+	case udpQueues[queueNo] <- (queuedUDP{packetAdapter, run}):
 	default:
 		packet.Drop()
 	}
 }
 
 func (t tunnel) NatTable() C.NatTable {
-	return natTable
+	return embeddedFlows.Load().udpTable()
 }
 
 func (t tunnel) Proxies() map[string]C.Proxy {
@@ -191,7 +195,7 @@ func UDPIn() chan<- C.PacketAdapter {
 
 // NatTable return nat table
 func NatTable() C.NatTable {
-	return natTable
+	return embeddedFlows.Load().udpTable()
 }
 
 // Rules return all rules
@@ -483,16 +487,20 @@ func resolveMetadata(metadata *C.Metadata) (proxy C.Proxy, rule C.Rule, err erro
 	return
 }
 
+type queuedUDP struct {
+	packet C.PacketAdapter
+	run    *embeddedFlowRun // captured on ingress, never resolved again on dequeue
+}
+
 // processUDP starts a loop to handle udp packet
-func processUDP(queue chan C.PacketAdapter) {
-	for conn := range queue {
-		handleUDPConn(conn)
+func processUDP(queue chan queuedUDP) {
+	for item := range queue {
+		handleUDPConn(item.packet, item.run)
 	}
 }
 
-func handleUDPConn(packet C.PacketAdapter) {
-	embedded := embeddedFlows.Load()
-	if embedded.context().Err() != nil || !isHandle(packet.Metadata().Type) {
+func handleUDPConn(packet C.PacketAdapter, embedded *embeddedFlowRun) {
+	if embedded != embeddedFlows.Load() || embedded.context().Err() != nil || !isHandle(packet.Metadata().Type) {
 		packet.Drop()
 		return
 	}
@@ -513,7 +521,8 @@ func handleUDPConn(packet C.PacketAdapter) {
 
 	key := packet.Key()
 	var session *udpSession
-	sender, loaded := natTable.GetOrCreate(key, func() C.PacketSender {
+	table := embedded.udpTable()
+	sender, loaded := table.GetOrCreate(key, func() C.PacketSender {
 		session = newUDPSession(metadata)
 		sender := newPacketSender()
 		if sniffingEnable && snifferDispatcher.Enable() {
@@ -578,7 +587,7 @@ func handleUDPConn(packet C.PacketAdapter) {
 			oAddrPort := dialMetadata.AddrPort()
 			writeBackProxy := nat.NewWriteBackProxy(packet)
 
-			go handleUDPToLocal(writeBackProxy, pc, sender, key, oAddrPort, session)
+			go handleUDPToLocal(table, writeBackProxy, pc, sender, key, oAddrPort, session)
 			return pc, writeBackProxy, nil
 		}
 
@@ -587,7 +596,7 @@ func handleUDPConn(packet C.PacketAdapter) {
 			if err != nil {
 				session.release()
 				sender.Close()
-				natTable.Delete(key)
+				table.Delete(key)
 				return
 			}
 			sender.Process(pc, proxy)

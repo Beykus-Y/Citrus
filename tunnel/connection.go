@@ -165,13 +165,13 @@ func handleUDPToRemote(packet C.UDPPacket, pc C.PacketConn, addr *net.UDPAddr) e
 	return nil
 }
 
-func handleUDPToLocal(writeBack C.WriteBack, pc C.PacketConn, sender C.PacketSender, key string, oAddrPort netip.AddrPort, session *udpSession) {
+func handleUDPToLocal(table C.NatTable, writeBack C.WriteBack, pc C.PacketConn, sender C.PacketSender, key string, oAddrPort netip.AddrPort, session *udpSession) {
 	defer func() {
 		session.release()
 		sender.Close()
 		_ = pc.Close()
-		closeAllLocalCoon(key)
-		natTable.Delete(key)
+		closeAllLocalCoon(table, key)
+		table.Delete(key)
 	}()
 
 	for {
@@ -209,8 +209,8 @@ func handleUDPToLocal(writeBack C.WriteBack, pc C.PacketConn, sender C.PacketSen
 	}
 }
 
-func closeAllLocalCoon(lAddr string) {
-	natTable.RangeForLocalConn(lAddr, func(key string, value *net.UDPConn) bool {
+func closeAllLocalCoon(table C.NatTable, lAddr string) {
+	table.RangeForLocalConn(lAddr, func(key string, value *net.UDPConn) bool {
 		conn := value
 
 		conn.Close()

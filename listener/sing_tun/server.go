@@ -512,7 +512,7 @@ func newListener(options LC.Tun, tunnel C.Tunnel, device tun.Tun, additions ...i
 
 	}
 
-	err = l.buildAndroidRules(&tunOptions)
+	err = prepareAndroidTunRules(device, &tunOptions, l.buildAndroidRules)
 	if err != nil {
 		err = E.Cause(err, "build android rules")
 		return
@@ -589,6 +589,18 @@ func newListener(options LC.Tun, tunnel C.Tunnel, device tun.Tun, additions ...i
 	l.addrStr = fmt.Sprintf("%s(%s,%s), mtu: %d, auto route: %v, auto redir: %v, ip stack: %s, dns mode: %s",
 		tunName, tunOptions.Inet4Address, tunOptions.Inet6Address, tunMTU, options.AutoRoute, options.AutoRedirect, options.Stack, options.DNSMode)
 	return
+}
+
+// An already established VpnService device has host-owned routing and app
+// filters. Consulting Android's system package database here requires root.
+func prepareAndroidTunRules(device tun.Tun, opts *tun.Options, native func(*tun.Options) error) error {
+	if device == nil {
+		return native(opts)
+	}
+	if len(opts.IncludePackage)+len(opts.ExcludePackage)+len(opts.IncludeAndroidUser) != 0 {
+		return E.New("apply per-app filters to the platform VPN before supplying the TUN")
+	}
+	return nil
 }
 
 // startStack records tunStack before starting it, so the deferred Close in New
