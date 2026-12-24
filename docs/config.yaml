@@ -321,6 +321,14 @@ tun:
   #   - "::/1"
   #   - "8000::/1"
   # endpoint-independent-nat: false # 启用独立于端点的 NAT
+  # How many UDP sessions all TUN inbounds together (this one and `type: tun` in listeners) keep open. Each local socket
+  # that sends through TUN is a session with an outbound socket of its own, kept for 60 s after the last datagram; sessions
+  # being dialed or closed count too. When the limit is reached, the least recently active sessions are closed, and the
+  # next datagram of a closed one opens it again. 0 or no value is the default, 4096; there is no "unlimited", set a
+  # larger number instead. A negative number is an error. A reload or PATCH /configs changes it without recreating the
+  # TUN device; a lower limit closes the sessions above it. Other inbounds are not limited. The voice sockets that a desync
+  # proxy with udp.stable-binding shares between sessions (at most 64 per proxy) are not counted.
+  # udp-session-limit: 4096
   # include-interface: # 限制被路由的接口。默认不限制，与 `exclude-interface` 冲突
   #   - "lan0"
   # exclude-interface: # 排除路由的接口，与 `include-interface` 冲突

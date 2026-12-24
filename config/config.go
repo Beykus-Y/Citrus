@@ -416,6 +416,7 @@ type RawTun struct {
 	ExcludeMACAddress                     []string       `yaml:"exclude-mac-address" json:"exclude-mac-address,omitempty"`
 	EndpointIndependentNat                bool           `yaml:"endpoint-independent-nat" json:"endpoint-independent-nat,omitempty"`
 	UDPTimeout                            int64          `yaml:"udp-timeout" json:"udp-timeout,omitempty"`
+	UDPSessionLimit                       int            `yaml:"udp-session-limit" json:"udp-session-limit,omitempty"`
 	ICMPTimeout                           int64          `yaml:"icmp-timeout" json:"icmp-timeout,omitempty"`
 	DisableICMPForwarding                 bool           `yaml:"disable-icmp-forwarding" json:"disable-icmp-forwarding,omitempty"`
 	CongestionController                  string         `yaml:"congestion-controller" json:"congestion-controller,omitempty"`
@@ -2038,6 +2039,10 @@ func parseIPV6(rawCfg *RawConfig) {
 }
 
 func parseTun(rawTun RawTun, dns *DNS, general *General) error {
+	if err := T.ValidateTUNUDPSessionLimit(rawTun.UDPSessionLimit); err != nil {
+		return fmt.Errorf("invalid tun udp-session-limit: %w", err)
+	}
+
 	tunAddressPrefix := dns.FakeIPRange
 	if !tunAddressPrefix.IsValid() {
 		tunAddressPrefix = netip.MustParsePrefix("198.18.0.1/16")
@@ -2087,6 +2092,7 @@ func parseTun(rawTun RawTun, dns *DNS, general *General) error {
 		ExcludeMACAddress:                     rawTun.ExcludeMACAddress,
 		EndpointIndependentNat:                rawTun.EndpointIndependentNat,
 		UDPTimeout:                            rawTun.UDPTimeout,
+		UDPSessionLimit:                       rawTun.UDPSessionLimit,
 		ICMPTimeout:                           rawTun.ICMPTimeout,
 		DisableICMPForwarding:                 rawTun.DisableICMPForwarding,
 		CongestionController:                  rawTun.CongestionController,

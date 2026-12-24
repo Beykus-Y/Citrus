@@ -29,6 +29,13 @@ func TestTunEqualComparesEveryField(t *testing.T) {
 			default:
 				t.Fatalf("no test value for %s of kind %s", field.Name, v.Kind())
 			}
+			if field.Name == "UDPSessionLimit" {
+				// applied by updateTun and PATCH /configs, not by the TUN device
+				if !base.Equal(changed) {
+					t.Fatal("a new session limit would recreate the TUN device")
+				}
+				return
+			}
 			if base.Equal(changed) {
 				t.Fatalf("Equal ignores %s", field.Name)
 			}
