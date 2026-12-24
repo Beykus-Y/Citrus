@@ -330,8 +330,8 @@ func TestStopJoinsAdmittedWorkBeforeReleasingRoutes(t *testing.T) {
 	// Model a worker paused just before it returns from a canceled request.
 	left, right := net.Pipe()
 	defer right.Close()
-	bound, release := tunnel.Tunnel.BindTCPIngress(left, func() bool { return false })
-	if bound == nil || release == nil {
+	release, ok := tunnel.TrackTCPIngress(left, func() bool { return false })
+	if !ok || release == nil {
 		t.Fatal("worker was not admitted")
 	}
 	var once sync.Once
@@ -570,7 +570,7 @@ func TestReloadQuiescesTrafficBeforeParsing(t *testing.T) {
 	defer func() { tcp.Close(); stopTraffic() }()
 	left, right := net.Pipe()
 	defer right.Close()
-	_, release := tunnel.Tunnel.BindTCPIngress(left, func() bool { return false })
+	release, _ := tunnel.TrackTCPIngress(left, func() bool { return false })
 	if release == nil {
 		t.Fatal("barrier was not admitted")
 	}

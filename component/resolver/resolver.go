@@ -253,17 +253,6 @@ func ResetConnection() {
 	go SystemResolver.ResetConnection() // SystemResolver unneeded check nil
 }
 
-// ResetEmbeddedConnections is used only after the SDK joined the current
-// DNS generation. Unlike the standalone asynchronous reset, it must finish
-// before fresh admissions so an old reset cannot close new sockets.
-func ResetEmbeddedConnections() {
-	for _, r := range []Resolver{DefaultResolver, ProxyServerHostResolver, DirectHostResolver, SystemResolver} {
-		if r != nil {
-			r.ResetConnection()
-		}
-	}
-}
-
 func SortationAddr(ips []netip.Addr) (ipv4s, ipv6s []netip.Addr) {
 	for _, v := range ips {
 		if v.Unmap().Is4() {

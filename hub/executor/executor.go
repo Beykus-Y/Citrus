@@ -93,7 +93,7 @@ func ApplyConfig(cfg *config.Config, force bool) {
 }
 
 // ApplyEmbeddedConfig uses the existing core pipeline while propagating
-// provider startup failures. The library owns its process-local listeners;
+// listener/TUN startup failures. Provider failures use the normal log/retry path. The library owns its process-local listeners;
 // unlike the executable it must never invoke iptables or UI auto-downloads.
 func ApplyEmbeddedConfig(cfg *config.Config, beforeRunning func() error) error {
 	return applyConfig(cfg, true, true, beforeRunning)
@@ -121,7 +121,7 @@ func applyConfig(cfg *config.Config, force, embedded bool, beforeRunning func() 
 	updateGeneral(cfg.General, true)
 	updateDNS(cfg.DNS, cfg.General.IPv6)
 	updateNTP(cfg.NTP) // initialize NTP after DNS because an NTP server may be a hostname.
-	updateListeners(cfg.General, cfg.Listeners, force)
+	listenerErr := updateListeners(cfg.General, cfg.Listeners, force)
 	retireUsers(cfg.Listeners)
 	updateUserLimits(cfg.UserLimits)
 	updateTun(cfg.General) // tun should not care "force"
@@ -133,15 +133,18 @@ func applyConfig(cfg *config.Config, force, embedded bool, beforeRunning func() 
 	tunnel.OnInnerLoading()
 
 	initInnerTcp()
-	proxyErr := loadProvider(cfg.Providers)
+	loadProvider(cfg.Providers)
 	closeRemovedWireGuardDevices(cfg.Proxies, cfg.Providers)
 	updateProfile(cfg)
-	ruleErr := loadProvider(cfg.RuleProviders)
+	loadProvider(cfg.RuleProviders)
 	runtime.GC()
 	if embedded {
-		// Keep the data plane closed if a provider or listener failed. The
+		// Keep the data plane closed if a listener failed. The
 		// SDK will tear the partially applied configuration down.
-		err := errors.Join(proxyErr, ruleErr, CheckEmbeddedListeners(cfg))
+		err := listenerErr
+		if n := listener.FailedInboundListeners(); n != 0 {
+			err = errors.Join(err, fmt.Errorf("%d configured inbound listener(s) failed", n))
+		}
 		if err == nil && beforeRunning != nil {
 			err = beforeRunning()
 		}
@@ -284,7 +287,7 @@ func GetGeneral() *config.General {
 // listeners keep the ports they run on (a client may have changed them with
 // PATCH /configs); they are still rebound when allow-lan or bind-address
 // changed.
-func updateListeners(general *config.General, listeners map[string]C.InboundListener, force bool) {
+func updateListeners(general *config.General, listeners map[string]C.InboundListener, force bool) error {
 	listener.PatchInboundListeners(listeners, tunnel.Tunnel, true)
 
 	inbound.SetAccessPolicy(general.SkipAuthPrefixes, general.LanAllowedIPs, general.LanDisAllowedIPs)
@@ -296,13 +299,14 @@ func updateListeners(general *config.General, listeners map[string]C.InboundList
 		ports := listener.GetPorts()
 		port, socksPort, redirPort, tproxyPort, mixedPort = ports.Port, ports.SocksPort, ports.RedirPort, ports.TProxyPort, ports.MixedPort
 	}
-	listener.ReCreateHTTP(port, tunnel.Tunnel)
-	listener.ReCreateSocks(socksPort, tunnel.Tunnel)
+	httpErr := listener.ReCreateHTTP(port, tunnel.Tunnel)
+	socksErr := listener.ReCreateSocks(socksPort, tunnel.Tunnel)
 	listener.ReCreateRedir(redirPort, tunnel.Tunnel)
 	listener.ReCreateTProxy(tproxyPort, tunnel.Tunnel)
-	listener.ReCreateMixed(mixedPort, tunnel.Tunnel)
+	mixedErr := listener.ReCreateMixed(mixedPort, tunnel.Tunnel)
 	listener.ReCreateShadowSocks(general.ShadowSocksConfig, tunnel.Tunnel)
 	listener.ReCreateTuic(general.TuicServer, tunnel.Tunnel)
+	return errors.Join(httpErr, socksErr, mixedErr)
 }
 
 func updateMetrics(c *config.Metrics) {
@@ -446,8 +450,7 @@ func updateRules(rules []C.Rule, subRules map[string][]C.Rule, ruleProviders map
 	tunnel.UpdateRules(rules, subRules, ruleProviders)
 }
 
-func loadProvider[T P.Provider](providers map[string]T) error {
-	errCh := make(chan error, len(providers))
+func loadProvider[T P.Provider](providers map[string]T) {
 	load := func(pv T) {
 		name := pv.Name()
 		if pv.VehicleType() == P.Compatible {
@@ -457,7 +460,6 @@ func loadProvider[T P.Provider](providers map[string]T) error {
 		}
 
 		if err := pv.Initial(); err != nil {
-			errCh <- fmt.Errorf("provider %s: %w", name, err)
 			switch pv.Type() {
 			case P.Proxy:
 				{
@@ -483,12 +485,6 @@ func loadProvider[T P.Provider](providers map[string]T) error {
 		}()
 	}
 	wg.Wait()
-	close(errCh)
-	var errs []error
-	for err := range errCh {
-		errs = append(errs, err)
-	}
-	return errors.Join(errs...)
 }
 
 func updateSniffer(snifferConfig *sniffer.Config) {

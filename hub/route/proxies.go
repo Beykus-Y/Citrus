@@ -135,7 +135,7 @@ func getProxyDelay(w http.ResponseWriter, r *http.Request) {
 	proxy := r.Context().Value(CtxKeyProxy).(C.Proxy)
 
 	parent := context.Background()
-	if detail {
+	if detail || isEmbeddedRequest(r) {
 		parent = r.Context()
 	}
 	ctx, cancel := context.WithTimeout(parent, time.Millisecond*time.Duration(timeout))

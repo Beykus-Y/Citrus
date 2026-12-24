@@ -56,6 +56,17 @@ int32_t citrus_select_proxy(const char *group, const char *proxy, char **err);
 int32_t citrus_set_mode(const char *mode, char **err);
 int32_t citrus_close_connection(const char *id, char **err);
 
+/* Dispatch controller handlers in process; no controller socket is created.
+ * body may be NULL for an empty request. Non-2xx controller statuses return
+ * CITRUS_CORE_ERROR. Streaming paths are opened separately. */
+int32_t citrus_control(const char *method, const char *path, const char *body, char **out, char **err);
+/* Native newline-delimited JSON from /logs, /traffic or /events.
+ * next may block; an empty output string means end-of-stream. Close the handle
+ * even after EOF. close is idempotent and can interrupt a pending next. */
+int32_t citrus_control_stream_open(const char *path, uint64_t *stream, char **err);
+int32_t citrus_control_stream_next(uint64_t stream, char **out, char **err);
+void citrus_control_stream_close(uint64_t stream);
+
 #ifdef __cplusplus
 }
 #endif

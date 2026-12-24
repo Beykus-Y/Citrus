@@ -5,21 +5,27 @@ on:
       - dev
       - main
       - 'feat/citrus-sdk-*'
-    tags: ['v*']
   pull_request:
     branches: [main, dev]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      release_version:
+        description: Citrus release tag for the SDK build
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: sdk-${{ github.ref }}
+  group: sdk-${{ github.ref }}-${{ inputs.release_version || 'checks' }}
   cancel-in-progress: true
 
 env:
   GOTOOLCHAIN: local
   GOMAXPROCS: 4
+  CITRUS_VERSION: ${{ inputs.release_version }}
 
 jobs:
   regression:
@@ -36,6 +42,8 @@ jobs:
         run: CGO_ENABLED=1 go test -mod=readonly -race -tags with_gvisor -count=1 ./sdk/...
       - name: Embedded tunnel and listener lifecycle under race detector
         run: CGO_ENABLED=1 go test -mod=readonly -race -tags with_gvisor -count=1 -run "TestEmbedded|TestUDPHandoff" ./tunnel ./listener/socks ./listener/sing_tun
+      - name: SDK release archive and signed manifest regression
+        run: go test -mod=readonly ./.github/scripts/release-manifest
       - name: Core executable regression build
         run: CGO_ENABLED=0 go build -mod=readonly -tags with_gvisor -trimpath -o "$RUNNER_TEMP/citrus" .
 
@@ -236,6 +244,7 @@ jobs:
           mkdir -p dist/source
           bash scripts/sdk/source-archive.sh dist/source/Citrus-source.tar.gz
           git rev-parse HEAD > dist/source/SOURCE-COMMIT
+          bash scripts/sdk/version.sh > dist/source/VERSION
           python3 scripts/sdk/checksums.py dist/source
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

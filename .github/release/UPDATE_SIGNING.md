@@ -10,6 +10,12 @@ as repository secrets:
 Each value is base64 of the 64-byte Ed25519 private key. Public keys and key
 IDs are embedded in `component/updater/update_manifest.go`.
 
+Tagged releases also include the versioned `citrus-sdk-*.zip` bundles in both
+the release assets and the same signed manifest. The entry covers the complete
+archive's name, size and SHA-256, including its matching licenses and
+provenance. SDK bundles are not standalone core updates; branch/PR SDK builds
+remain Actions artifacts.
+
 ## Rotation
 
 1. Generate a new Ed25519 key outside the repository and add its public key to

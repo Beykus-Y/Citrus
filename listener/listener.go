@@ -103,11 +103,10 @@ func SetBindAddress(host string) {
 	bindAddress = host
 }
 
-func ReCreateHTTP(port int, tunnel C.Tunnel) {
+func ReCreateHTTP(port int, tunnel C.Tunnel) (err error) {
 	httpMux.Lock()
 	defer httpMux.Unlock()
 
-	var err error
 	defer func() {
 		if err != nil {
 			log.Errorln("Start HTTP server error: %s", err.Error())
@@ -135,13 +134,13 @@ func ReCreateHTTP(port int, tunnel C.Tunnel) {
 	}
 
 	log.Infoln("HTTP proxy listening at: %s", httpListener.Address())
+	return nil
 }
 
-func ReCreateSocks(port int, tunnel C.Tunnel) {
+func ReCreateSocks(port int, tunnel C.Tunnel) (err error) {
 	socksMux.Lock()
 	defer socksMux.Unlock()
 
-	var err error
 	defer func() {
 		if err != nil {
 			log.Errorln("Start SOCKS server error: %s", err.Error())
@@ -194,6 +193,7 @@ func ReCreateSocks(port int, tunnel C.Tunnel) {
 	socksUDPListener = udpListener
 
 	log.Infoln("SOCKS proxy listening at: %s", socksListener.Address())
+	return nil
 }
 
 func ReCreateRedir(port int, tunnel C.Tunnel) {
@@ -387,11 +387,10 @@ func ReCreateTProxy(port int, tunnel C.Tunnel) {
 	log.Infoln("TProxy server listening at: %s", tproxyListener.Address())
 }
 
-func ReCreateMixed(port int, tunnel C.Tunnel) {
+func ReCreateMixed(port int, tunnel C.Tunnel) (err error) {
 	mixedMux.Lock()
 	defer mixedMux.Unlock()
 
-	var err error
 	defer func() {
 		if err != nil {
 			log.Errorln("Start Mixed(http+socks) server error: %s", err.Error())
@@ -440,6 +439,7 @@ func ReCreateMixed(port int, tunnel C.Tunnel) {
 	}
 
 	log.Infoln("Mixed(http+socks) proxy listening at: %s", mixedListener.Address())
+	return nil
 }
 
 func ReCreateTun(tunConf LC.Tun, tunnel C.Tunnel) {

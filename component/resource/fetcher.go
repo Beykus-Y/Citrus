@@ -213,6 +213,10 @@ func (f *Fetcher[V]) parse(buf []byte) (contents V, err error) {
 	return f.parser(buf)
 }
 
+// Cancel stops in-flight reads. Unlike Close it does not touch the watcher and
+// may run concurrently with Initial. The owner still calls Close after Initial joins.
+func (f *Fetcher[V]) Cancel() { f.ctxCancel() }
+
 func (f *Fetcher[V]) Close() error {
 	f.ctxCancel()
 	if f.watcher != nil {

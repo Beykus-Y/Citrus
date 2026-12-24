@@ -85,17 +85,7 @@ func (t *dnsOverTLS) ExchangeContext(ctx context.Context, m *D.Msg) (*D.Msg, err
 				UDPSize: dClient.UDPSize,
 			}
 
-			if embeddedDNSContext(ctx) {
-				active := conn
-				stop := context.AfterFunc(ctx, func() { _ = active.Close() })
-				msg, _, err = dClient.ExchangeWithConn(m, dConn)
-				stop()
-				if ctx.Err() != nil {
-					err = ctx.Err()
-				}
-			} else {
-				msg, _, err = dClient.ExchangeWithConn(m, dConn)
-			}
+			msg, _, err = dClient.ExchangeWithConn(m, dConn)
 			if err != nil {
 				_ = conn.Close()
 				conn = nil
@@ -122,9 +112,6 @@ func (t *dnsOverTLS) ExchangeContext(ctx context.Context, m *D.Msg) (*D.Msg, err
 
 	select {
 	case <-ctx.Done():
-		if embeddedDNSContext(ctx) {
-			<-ch // the active socket is closed by the query cancellation
-		}
 		return nil, ctx.Err()
 	case ret := <-ch:
 		return ret.msg, ret.err

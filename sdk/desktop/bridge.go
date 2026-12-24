@@ -12,6 +12,8 @@ import "C"
 import (
 	"errors"
 	"fmt"
+	"sync"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/metacubex/mihomo/sdk"
@@ -59,13 +61,17 @@ func call(errOut **C.char, args []*C.char, fn func() error) (code C.int32_t) {
 }
 
 func query(out, errOut **C.char, fn func() (string, error)) C.int32_t {
+	return queryWithArgs(out, errOut, nil, fn)
+}
+
+func queryWithArgs(out, errOut **C.char, args []*C.char, fn func() (string, error)) C.int32_t {
 	clear(out)
 	if out == nil || out == errOut {
 		clear(errOut)
 		setError(errOut, errors.New("result requires a separate non-NULL output pointer"))
 		return invalidArgument
 	}
-	return call(errOut, nil, func() error {
+	return call(errOut, args, func() error {
 		value, err := fn()
 		if err == nil {
 			*out = C.CString(value)
@@ -165,6 +171,54 @@ func citrus_close_connection(id *C.char, errOut **C.char) C.int32_t {
 //export citrus_reset_network
 func citrus_reset_network(errOut **C.char) C.int32_t {
 	return call(errOut, nil, sdk.ResetNetwork)
+}
+
+//export citrus_control
+func citrus_control(method, path, body *C.char, out, errOut **C.char) C.int32_t {
+	return queryWithArgs(out, errOut, []*C.char{method, path}, func() (string, error) {
+		return sdk.Control(C.GoString(method), C.GoString(path), C.GoString(body))
+	})
+}
+
+var controlStreamHandles sync.Map // uint64 -> *sdk.ControlStream
+var nextControlStreamHandle atomic.Uint64
+
+//export citrus_control_stream_open
+func citrus_control_stream_open(path *C.char, handle *C.uint64_t, errOut **C.char) C.int32_t {
+	if handle == nil {
+		clear(errOut)
+		setError(errOut, errors.New("control stream output handle is NULL"))
+		return invalidArgument
+	}
+	*handle = 0
+	return call(errOut, []*C.char{path}, func() error {
+		stream, err := sdk.OpenControlStream(C.GoString(path))
+		if err != nil {
+			return err
+		}
+		id := nextControlStreamHandle.Add(1)
+		controlStreamHandles.Store(id, stream)
+		*handle = C.uint64_t(id)
+		return nil
+	})
+}
+
+//export citrus_control_stream_next
+func citrus_control_stream_next(handle C.uint64_t, out, errOut **C.char) C.int32_t {
+	return query(out, errOut, func() (string, error) {
+		stream, ok := controlStreamHandles.Load(uint64(handle))
+		if !ok {
+			return "", errors.New("unknown control stream handle")
+		}
+		return stream.(*sdk.ControlStream).Next()
+	})
+}
+
+//export citrus_control_stream_close
+func citrus_control_stream_close(handle C.uint64_t) {
+	if stream, ok := controlStreamHandles.LoadAndDelete(uint64(handle)); ok {
+		stream.(*sdk.ControlStream).Close()
+	}
 }
 
 func main() {}

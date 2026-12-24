@@ -261,3 +261,30 @@ notices and provide corresponding source in the manner required by GPL-3.0.
 No proprietary-linking exception is granted by the SDK. Review dependencies
 and any platform store's distribution terms before shipping. Credit
 **Powered by Citrus** with a link to [Citrus](https://github.com/getmikan/Citrus).
+
+### Lifecycle and provider failures
+
+An unavailable proxy or rule provider is reported in the core logs, not as a
+fatal Start/UpdateConfig error; a listener or TUN bind failure is fatal.
+State is non-blocking and may return `starting` or `stopping`. Stop cancels
+in-flight provider requests. If a third-party transport still owns a worker
+after the bounded drain, Stop, ResetNetwork, or UpdateConfig reports a timeout.
+Intake stays suspended; retry Stop before starting a new configuration.
+Logs respect the configured level (silent means no captured destinations).
+
+The Android AAR rejects `system` DNS (including `dhcp://system` and policy
+entries). Use explicit upstream addresses, e.g. from the underlying network's
+`LinkProperties.getDnsServers()`; update them when the active network changes.
+
+### In-process controller
+
+Call `Control(method, path, body)` for JSON responses, without opening a
+controller TCP or Unix socket. It dispatches the native routes for proxies,
+groups, rules, connections and providers. For example, GET a proxy's
+`/proxies/{name}/delay?url=...&timeout=...`, or PUT
+`/providers/rules/{name}` to refresh it. Percent-encode path segments.
+Use `OpenControlStream("/logs")`, `"/traffic"` or `"/events"`; read one
+NDJSON record at a time with `Next()` (empty means end) and always `Close()`.
+Stop/reload also cancels old streams. The C ABI equivalents are
+`citrus_control` and `citrus_control_stream_{open,next,close}`. Only
+app-owned control routes are mounted; there is no remote administration API.

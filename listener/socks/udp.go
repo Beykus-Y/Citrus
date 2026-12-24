@@ -2,9 +2,8 @@ package socks
 
 import (
 	"context"
-	"errors"
+	"io"
 	"net"
-	"sync"
 	"sync/atomic"
 
 	"github.com/metacubex/mihomo/adapter/inbound"
@@ -18,86 +17,29 @@ import (
 )
 
 type UDPListener struct {
-	mu         sync.Mutex
 	packetConn net.PacketConn
 	addr       string
-	actualAddr string
-	closed     bool
-	readClosed *atomic.Bool
-	reopen     func(string) (net.PacketConn, error)
-	serve      func(net.PacketConn, *atomic.Bool)
+	closed     atomic.Bool
+	managed    io.Closer
 }
-
-// Only SDK listeners register here. The SDK serializes lifecycle calls;
-// the map also covers named SOCKS/mixed listeners without reconfiguring their
-// TCP endpoints or changing the UDP port (including a dynamically bound port).
-var embeddedUDPListeners sync.Map // *UDPListener -> struct{}
 
 // RawAddress implements C.Listener
-func (l *UDPListener) RawAddress() string { return l.addr }
-
-// Address implements C.Listener
-func (l *UDPListener) Address() string { return l.actualAddr }
-
-func (l *UDPListener) closeReadLocked() error {
-	if l.packetConn == nil {
-		return nil
-	}
-	l.readClosed.Store(true)
-	err := l.packetConn.Close()
-	l.packetConn = nil
-	return err
+func (l *UDPListener) RawAddress() string {
+	return l.addr
 }
 
-func (l *UDPListener) startReadLocked(pc net.PacketConn) {
-	l.packetConn = pc
-	l.readClosed = &atomic.Bool{}
-	l.serve(pc, l.readClosed)
+// Address implements C.Listener
+func (l *UDPListener) Address() string {
+	return l.packetConn.LocalAddr().String()
 }
 
 // Close implements C.Listener
 func (l *UDPListener) Close() error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.closed = true
-	embeddedUDPListeners.Delete(l)
-	return l.closeReadLocked()
-}
-
-// PauseEmbeddedUDP closes old sockets before a new flow generation starts.
-// A completed old read may still be unwinding; its immutable socket state
-// and bound generation reject it. Kernel receive queues are discarded.
-func PauseEmbeddedUDP() {
-	embeddedUDPListeners.Range(func(key, _ any) bool {
-		l := key.(*UDPListener)
-		l.mu.Lock()
-		_ = l.closeReadLocked()
-		l.mu.Unlock()
-		return true
-	})
-}
-
-// ResumeEmbeddedUDP rebinds the exact endpoint of every retained listener.
-// Call after installing the next generation, before publishing ready state.
-// A failed bind is propagated to the SDK, which tears down the engine.
-func ResumeEmbeddedUDP() error {
-	var errs []error
-	embeddedUDPListeners.Range(func(key, _ any) bool {
-		l := key.(*UDPListener)
-		l.mu.Lock()
-		defer l.mu.Unlock()
-		if l.closed || l.packetConn != nil {
-			return true
-		}
-		pc, err := l.reopen(l.actualAddr)
-		if err != nil {
-			errs = append(errs, err)
-		} else {
-			l.startReadLocked(pc)
-		}
-		return true
-	})
-	return errors.Join(errs...)
+	l.closed.Store(true)
+	if l.managed != nil {
+		return l.managed.Close()
+	}
+	return l.packetConn.Close()
 }
 
 func NewUDP(addr string, tunnel C.Tunnel, additions ...inbound.Addition) (*UDPListener, error) {
@@ -113,21 +55,24 @@ func NewUDPWithConfig(config LC.AuthServer, lc C.InboundListenConfig, tunnel C.T
 			inbound.WithSpecialRules(""),
 		}
 	}
-	reopen := func(addr string) (net.PacketConn, error) {
-		pc, err := lc.ListenPacket(context.Background(), "udp", addr)
-		if err != nil {
-			return nil, err
+	open := func(addr string) (net.PacketConn, error) {
+		l, err := lc.ListenPacket(context.Background(), "udp", addr)
+		if err == nil {
+			if e := sockopt.UDPReuseaddr(l); e != nil {
+				log.Warnln("Failed to Reuse UDP Address: %s", e)
+			}
 		}
-		if err := sockopt.UDPReuseaddr(pc); err != nil {
-			log.Warnln("Failed to Reuse UDP Address: %s", err)
-		}
-		return pc, nil
+		return l, err
 	}
-	l, err := reopen(config.Listen)
+	l, err := open(config.Listen)
 	if err != nil {
 		return nil, err
 	}
-	sl := &UDPListener{addr: config.Listen, actualAddr: l.LocalAddr().String(), reopen: reopen}
+
+	sl := &UDPListener{
+		packetConn: l,
+		addr:       config.Listen,
+	}
 	store := config.AuthStore
 	if store == nil {
 		store = authStore.Nil
@@ -147,31 +92,19 @@ func NewUDPWithConfig(config LC.AuthServer, lc C.InboundListenConfig, tunnel C.T
 		return lookupAssociation(store, l.LocalAddr(), remoteAddr)
 	}
 
-	sl.serve = func(l net.PacketConn, readClosed *atomic.Bool) {
+	serve := func(l net.PacketConn, tunnel C.Tunnel, closed func() bool) {
 		conn := N.NewEnhancePacketConn(l)
 		go func() {
 			for {
-				// Bind before the blocking read, not after decoding/authentication.
-				// A paused old read must never acquire a newly installed SDK run.
-				bound := tunnel
-				if binder, ok := tunnel.(interface{ BindUDPIngress() C.Tunnel }); ok {
-					bound = binder.BindUDPIngress()
-				}
 				data, put, remoteAddr, err := conn.WaitReadFrom()
 				if err != nil {
 					if put != nil {
 						put()
 					}
-					if readClosed.Load() {
+					if closed() {
 						break
 					}
 					continue
-				}
-				if readClosed.Load() {
-					if put != nil {
-						put()
-					}
-					break
 				}
 				user, ok := accept(l, remoteAddr)
 				if !ok {
@@ -184,15 +117,16 @@ func NewUDPWithConfig(config LC.AuthServer, lc C.InboundListenConfig, tunnel C.T
 				if user != "" {
 					packetAdditions = append(additions[:len(additions):len(additions)], inbound.WithInUser(user))
 				}
-				handleSocksUDP(l, bound, data, put, remoteAddr, packetAdditions...)
+				handleSocksUDP(l, tunnel, data, put, remoteAddr, packetAdditions...)
 			}
 		}()
-	}
-	sl.startReadLocked(l)
-	if embedded, ok := tunnel.(interface{ EmbeddedFlowActive() bool }); ok && embedded.EmbeddedFlowActive() {
-		embeddedUDPListeners.Store(sl, struct{}{})
-	}
 
+	}
+	if hook := packetHook.Load(); hook != nil {
+		sl.managed = (*hook)(l, tunnel, open, serve)
+	} else {
+		serve(l, tunnel, sl.closed.Load)
+	}
 	return sl, nil
 }
 
@@ -212,4 +146,19 @@ func handleSocksUDP(pc net.PacketConn, tunnel C.Tunnel, buf []byte, put func(), 
 		put:     put,
 	}
 	tunnel.HandleUDPPacket(inbound.NewPacket(target, packet, C.SOCKS5, additions...))
+}
+
+// PacketListenerHook lets a host rebind a socket on network changes. Each
+// receive loop owns an immutable socket and dispatcher; the standalone
+// listener starts its ordinary single loop when the hook is nil.
+type PacketListenerHook func(net.PacketConn, C.Tunnel, func(string) (net.PacketConn, error), func(net.PacketConn, C.Tunnel, func() bool)) io.Closer
+
+var packetHook atomic.Pointer[PacketListenerHook]
+
+func SetPacketListenerHook(f PacketListenerHook) {
+	if f == nil {
+		packetHook.Store(nil)
+		return
+	}
+	packetHook.Store(&f)
 }

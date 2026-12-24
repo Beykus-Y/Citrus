@@ -19,3 +19,7 @@ EXPORTS
     citrus_select_proxy
     citrus_set_mode
     citrus_close_connection
+    citrus_control
+    citrus_control_stream_open
+    citrus_control_stream_next
+    citrus_control_stream_close

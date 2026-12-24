@@ -4,9 +4,9 @@ package accept
 import (
 	"errors"
 	"net"
+	"sync/atomic"
 	"time"
 
-	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/log"
 )
 
@@ -27,6 +27,17 @@ func Next(l net.Listener, closed func() bool) (net.Conn, error) {
 	for {
 		c, err := l.Accept()
 		if err == nil {
+			if f := connectionHook.Load(); f != nil {
+				wrapped := (*f)(c, closed)
+				if wrapped == nil {
+					_ = c.Close()
+					if closed() {
+						return nil, net.ErrClosed
+					}
+					continue
+				}
+				c = wrapped
+			}
 			return c, nil
 		}
 		if errors.Is(err, net.ErrClosed) || closed() {
@@ -42,21 +53,15 @@ func Next(l net.Listener, closed func() bool) (net.Conn, error) {
 	}
 }
 
-// ServeTCP binds an embedded handshake to its run before dispatching it.
-// Other tunnel implementations and the standalone CLI keep their normal path.
-func ServeTCP(t C.Tunnel, c net.Conn, closed func() bool, serve func(C.Tunnel)) {
-	if binder, ok := t.(interface {
-		BindTCPIngress(net.Conn, func() bool) (C.Tunnel, func())
-	}); ok {
-		bound, done := binder.BindTCPIngress(c, closed)
-		if bound == nil {
-			_ = c.Close()
-			return
-		}
-		if done != nil {
-			go func() { defer done(); serve(bound) }()
-			return
-		}
+// SetConnectionHook installs an optional process-owned wrapper for accepted
+// inbound connections, before protocol negotiation. A nil result rejects the
+// connection. No hook is set by the standalone core.
+func SetConnectionHook(h func(net.Conn, func() bool) net.Conn) {
+	if h == nil {
+		connectionHook.Store(nil)
+		return
 	}
-	go serve(t)
+	connectionHook.Store(&h)
 }
+
+var connectionHook atomic.Pointer[func(net.Conn, func() bool) net.Conn]

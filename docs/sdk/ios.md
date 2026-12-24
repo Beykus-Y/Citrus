@@ -92,9 +92,11 @@ dependencies has been performed.
 External packet mode requires Mipstack and static OS route lists; automatic
 route management, dynamic route-address-set, and platform-specific UID/MAC
 filters are not supported. Citrus rules still route TCP/UDP inside the core.
-The returned IPv6 geometry follows the core's existing IPv6 availability
-check at config parsing. Reconnect after a network change that requires a
-different address family or tunnel configuration.
+With `ipv6: true`, install the configured IPv6 tunnel prefix and its routes
+even if the first uplink is IPv4-only. An empty IPv6 tunnel prefix fails
+startup instead of silently omitting protection. The extension must report
+network-settings installation failures and must not signal VPN readiness
+until the OS accepts both families. Intentional split routes still apply.
 
 ## Manual acceptance on a physical iPhone
 

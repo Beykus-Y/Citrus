@@ -121,7 +121,7 @@ func handleUDPPacketForRun(packet C.UDPPacket, metadata *C.Metadata, run *embedd
 }
 
 func (t tunnel) NatTable() C.NatTable {
-	return embeddedFlows.Load().udpTable()
+	return natTable
 }
 
 func (t tunnel) Proxies() map[string]C.Proxy {
@@ -198,7 +198,7 @@ func UDPIn() chan<- C.PacketAdapter {
 
 // NatTable return nat table
 func NatTable() C.NatTable {
-	return embeddedFlows.Load().udpTable()
+	return natTable
 }
 
 // Rules return all rules
@@ -506,12 +506,17 @@ func processUDP(queue chan queuedUDP) {
 }
 
 func handleUDPConn(packet C.PacketAdapter, embedded *embeddedFlowRun) {
-	if embedded != embeddedFlows.Load() || !isHandle(packet.Metadata().Type) || !embedded.register(nil) {
+	if embedded != embeddedFlows.Load() || !isHandle(packet.Metadata().Type) {
 		packet.Drop()
 		return
 	}
 
-	defer embedded.unregister(nil)
+	finish, ok := embedded.acquire(nil)
+	if !ok {
+		packet.Drop()
+		return
+	}
+	defer finish()
 	metadata := packet.Metadata()
 	if !metadata.Valid() {
 		packet.Drop()
@@ -528,8 +533,7 @@ func handleUDPConn(packet C.PacketAdapter, embedded *embeddedFlowRun) {
 
 	key := packet.Key()
 	var session *udpSession
-	table := embedded.udpTable()
-	sender, loaded := table.GetOrCreate(key, func() C.PacketSender {
+	sender, loaded := natTable.GetOrCreate(key, func() C.PacketSender {
 		session = newUDPSession(metadata)
 		sender := newPacketSender()
 		if sniffingEnable && snifferDispatcher.Enable() {
@@ -597,7 +601,7 @@ func handleUDPConn(packet C.PacketAdapter, embedded *embeddedFlowRun) {
 			embedded.child()
 			go func() {
 				defer embedded.childDone()
-				handleUDPToLocal(table, writeBackProxy, pc, sender, key, oAddrPort, session)
+				handleUDPToLocal(writeBackProxy, pc, sender, key, oAddrPort, session)
 			}()
 			return pc, writeBackProxy, nil
 		}
@@ -609,7 +613,7 @@ func handleUDPConn(packet C.PacketAdapter, embedded *embeddedFlowRun) {
 			if err != nil {
 				session.release()
 				sender.Close()
-				table.Delete(key)
+				natTable.Delete(key)
 				return
 			}
 			sender.Process(pc, proxy)
@@ -667,19 +671,19 @@ func protocolVerdict(metadata *C.Metadata) bool {
 }
 
 func handleTCPConn(connCtx C.ConnContext) {
-	handleTCPConnForRun(connCtx, embeddedFlows.Load())
-}
-
-func handleTCPConnForRun(connCtx C.ConnContext, embedded *embeddedFlowRun) {
-	if !isHandle(connCtx.Metadata().Type) || !embedded.register(connCtx.Conn()) {
+	embedded := embeddedFlows.Load()
+	if !isHandle(connCtx.Metadata().Type) {
 		_ = connCtx.Conn().Close()
 		return
 	}
 
-	defer func(conn net.Conn) {
-		embedded.unregister(conn)
-		_ = conn.Close()
-	}(connCtx.Conn())
+	finish, ok := embedded.acquire(connCtx.Conn())
+	if !ok {
+		_ = connCtx.Conn().Close()
+		return
+	}
+	defer finish()
+	defer connCtx.Conn().Close()
 
 	remoteConn, cancel := dialTCPConn(connCtx, embedded)
 	if remoteConn == nil {

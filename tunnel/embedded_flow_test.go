@@ -20,11 +20,12 @@ func TestEmbeddedFlowGateCancelsAndRejectsLateTrackers(t *testing.T) {
 	old := embeddedFlows.Load()
 	left, right := net.Pipe()
 	defer right.Close()
-	if !old.register(left) {
+	finish, ok := old.acquire(left)
+	if !ok {
 		t.Fatal("could not register pending ingress")
 	}
 	EndEmbeddedFlows()
-	old.unregister(left)
+	finish()
 	if old.context().Err() != context.Canceled {
 		t.Fatal("pending dial context not canceled")
 	}
@@ -84,24 +85,28 @@ func TestUDPHandoffDoesNotAdoptNextEmbeddedGeneration(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("never entered UDP handoff")
 	}
-	// Finish the same Stop/Begin sequence used by restart and ResetNetwork
-	// while the ingress goroutine still owns the old packet.
-	EndEmbeddedFlows()
-	BeginEmbeddedFlows()
-	fresh := embeddedFlows.Load()
+	// Simulate a reader retained before Stop: the real upstream cleanup must
+	// run before Begin can admit traffic with the same NAT key.
 	key := "127.0.0.1:31212"
-	fresh.udpTable().GetOrCreate(key, func() C.PacketSender { return reportingSender{result: p.result} })
-	// Exercise the actual reader defer (sender close, socket close, NAT delete)
-	// after the new session has installed exactly the same NAT key.
-	old.udpTable().GetOrCreate(key, func() C.PacketSender { return newPacketSender() })
+	natTable.GetOrCreate(key, func() C.PacketSender { return newPacketSender() })
+	old.child()
+	EndEmbeddedFlows()
+	if err := BeginEmbeddedFlows(); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("new run admitted before NAT cleanup: %v", err)
+	}
 	pc := &finishedUDPReader{}
-	handleUDPToLocal(old.udpTable(), nil, pc, newPacketSender(), key, netip.AddrPort{}, nil)
+	handleUDPToLocal(nil, pc, newPacketSender(), key, netip.AddrPort{}, nil)
+	old.childDone()
 	if !pc.closed {
 		t.Fatal("UDP reader did not release its socket")
 	}
-	if _, found := old.udpTable().GetOrCreate(key, func() C.PacketSender { return nil }); found {
-		t.Fatal("deferred cleanup did not remove the old mapping")
+	if err := BeginEmbeddedFlows(); err != nil {
+		t.Fatal(err)
 	}
+	if _, found := natTable.GetOrCreate(key, func() C.PacketSender { return reportingSender{result: p.result} }); found {
+		t.Fatal("old NAT mapping survived drain")
+	}
+	defer natTable.Delete(key)
 	close(p.resume)
 	select {
 	case got := <-p.result:
@@ -111,7 +116,7 @@ func TestUDPHandoffDoesNotAdoptNextEmbeddedGeneration(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("stale packet was not released")
 	}
-	if _, found := fresh.udpTable().GetOrCreate(key, func() C.PacketSender { return nil }); !found {
+	if _, found := natTable.GetOrCreate(key, func() C.PacketSender { return nil }); !found {
 		t.Fatal("late old-session cleanup deleted the new session")
 	}
 }

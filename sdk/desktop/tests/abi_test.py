@@ -31,6 +31,15 @@ lib.citrus_abi_version.argtypes = []
 lib.citrus_abi_version.restype = i32
 lib.citrus_free_string.argtypes = [p]
 lib.citrus_free_string.restype = None
+lib.citrus_control.argtypes = [text, text, text, out, out]
+lib.citrus_control.restype = i32
+stream_id = c.c_uint64
+lib.citrus_control_stream_open.argtypes = [text, c.POINTER(stream_id), out]
+lib.citrus_control_stream_open.restype = i32
+lib.citrus_control_stream_next.argtypes = [stream_id, out, out]
+lib.citrus_control_stream_next.restype = i32
+lib.citrus_control_stream_close.argtypes = [stream_id]
+lib.citrus_control_stream_close.restype = None
 queries = ["version", "state", "proxies", "rules", "connections", "traffic", "logs"]
 for key in queries:
     fn = getattr(lib, "citrus_" + key)
@@ -153,6 +162,18 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server:
         for key in ["proxies", "rules", "connections", "traffic", "logs"]:
             json.loads(query(key))
         assert "Example" in query("proxies")
+        result, error = p(), p()
+        rc = lib.citrus_control(b"GET", b"/proxies", None, c.byref(result), c.byref(error))
+        data, detail = take(result), take(error)
+        assert rc == 0 and detail is None and "Example" in json.loads(data)["proxies"]
+        handle = stream_id()
+        call("control_stream_open", b"/traffic", c.byref(handle))
+        try:
+            rc = lib.citrus_control_stream_next(handle, c.byref(result), c.byref(error))
+            data, detail = take(result), take(error)
+            assert rc == 0 and detail is None and "upTotal" in json.loads(data)
+        finally:
+            lib.citrus_control_stream_close(handle)
         with ThreadPoolExecutor(max_workers=4) as threads:
             results = list(threads.map(lambda _: json.loads(query("proxies")), range(16)))
         assert all(results)

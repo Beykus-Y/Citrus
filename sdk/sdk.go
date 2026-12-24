@@ -6,27 +6,27 @@
 package sdk
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
 
-	"github.com/metacubex/mihomo/adapter/outboundgroup"
 	"github.com/metacubex/mihomo/component/ca"
 	"github.com/metacubex/mihomo/component/iface"
-	"github.com/metacubex/mihomo/component/profile/cachefile"
-	"github.com/metacubex/mihomo/component/resolver"
+
 	"github.com/metacubex/mihomo/config"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/hub/executor"
 	LC "github.com/metacubex/mihomo/listener/config"
 	"github.com/metacubex/mihomo/listener/sing_tun"
-	"github.com/metacubex/mihomo/listener/socks"
+
 	"github.com/metacubex/mihomo/tunnel"
 	"github.com/metacubex/mihomo/tunnel/statistic"
 	"github.com/metacubex/sing-tun"
@@ -68,31 +68,25 @@ func Initialize(homeDir string) error {
 	C.SetHomeDir(absolute)
 	C.SetConfig(filepath.Join(absolute, "config.yaml"))
 	home = absolute
+	trackAccepted()
+	installUDP()
+	setState("stopped")
 	tunnel.OnSuspend()
 	return nil
 }
 
 func Version() string { return C.Version }
-func State() string {
-	mu.Lock()
-	defer mu.Unlock()
-	if home == "" {
-		return "uninitialized"
-	}
-	if configActive == nil {
-		return "stopped"
-	}
-	return "running"
-}
-
 func requireInit() error {
+	if State() == "stopping" {
+		return errors.New("Citrus is stopping; retry Stop first")
+	}
 	if home == "" {
 		return errors.New("initialize Citrus first")
 	}
 	return nil
 }
 func requireRunning() error {
-	if configActive == nil {
+	if configActive == nil || State() == "stopping" {
 		return errors.New("Citrus is not running")
 	}
 	return nil
@@ -105,7 +99,7 @@ func parseConfig(yaml string) (*config.Config, error) {
 	return parseConfigBefore(yaml, nil)
 }
 
-func parseConfigBefore(yaml string, beforeParse func()) (*config.Config, error) {
+func parseConfigBefore(yaml string, beforeParse func() error) (candidate *config.Config, resultErr error) {
 	if err := requireInit(); err != nil {
 		return nil, err
 	}
@@ -163,19 +157,44 @@ func parseConfigBefore(yaml string, beforeParse func()) (*config.Config, error) 
 		}
 	}()
 	if beforeParse != nil {
-		beforeParse()
+		if err := beforeParse(); err != nil {
+			return nil, err
+		}
 	}
 	// The full parser can fetch geodata. Give its DNS work a temporary
 	// generation while external admissions remain suspended, and join it
 	// before applying (or rejecting) this candidate.
-	tunnel.BeginEmbeddedFlows()
+	if err := beginFlows(); err != nil {
+		return nil, err
+	}
 	defer func() {
 		tunnel.EndEmbeddedFlows()
-		tunnel.WaitEmbeddedFlows()
-		resolver.ResetEmbeddedConnections()
+		if err := tunnel.WaitEmbeddedFlows(); err != nil {
+			setState("stopping")
+			if candidate != nil {
+				closeCandidate(candidate)
+				candidate = nil
+			}
+			resultErr = errors.Join(resultErr, err)
+			return
+		}
+		executor.ResetResolverConnections()
 	}()
+	// The core parser suppresses the tunnel IPv6 range when this particular
+	// uplink lacks IPv6. A mobile tunnel outlives that uplink.
+	requestedIPv6 := append([]netip.Prefix(nil), raw.Tun.Inet6Address...)
 	cfg, err := config.ParseRawConfig(raw)
 	if err != nil {
+		return nil, err
+	}
+	if runtime.GOOS == "android" {
+		if err := checkAndroidDNS(cfg.DNS); err != nil {
+			closeCandidate(cfg)
+			return nil, err
+		}
+	}
+	if err := preservePacketIPv6(runtime.GOOS, raw.IPv6 && raw.Tun.Enable, requestedIPv6, &cfg.General.Tun); err != nil {
+		closeCandidate(cfg)
 		return nil, err
 	}
 	cfg.General.Tun.Sort()
@@ -221,7 +240,11 @@ func closeCandidate(cfg *config.Config) {
 func Start(yaml string, tunFD int32) error {
 	mu.Lock()
 	defer mu.Unlock()
-	if configActive != nil {
+	if err := beginOperation(); err != nil {
+		return err
+	}
+	defer endOperation()
+	if configActive != nil || State() == "stopping" {
 		return errors.New("Citrus already running; use UpdateConfig or Restart")
 	}
 	cfg, err := parseConfig(yaml)
@@ -236,6 +259,11 @@ func Start(yaml string, tunFD int32) error {
 func startWithDevice(yaml string, device tun.Tun, open func(LC.Tun, C.Tunnel, tun.Tun) (*sing_tun.Listener, error)) error {
 	mu.Lock()
 	defer mu.Unlock()
+	if err := beginOperation(); err != nil {
+		_ = device.Close()
+		return err
+	}
+	defer endOperation()
 	if configActive != nil {
 		_ = device.Close()
 		return errors.New("Citrus already running")
@@ -332,10 +360,15 @@ func startLocked(cfg *config.Config, device tun.Tun, open func(LC.Tun, C.Tunnel,
 	startLogCapture()
 	statistic.DefaultManager.ResetStatistic()
 	configActive = cfg
-	tunnel.BeginEmbeddedFlows()
+	if err := beginFlows(); err != nil {
+		if device != nil {
+			_ = device.Close()
+		}
+		return err
+	}
 	// Keep external intake suspended (only internal provider loads can run)
 	// until the entire configuration, including the host device, is ready.
-	err := executor.ApplyEmbeddedConfig(cfg, func() error {
+	err := applyCancelable(cfg, func() error {
 		if !options.Enable {
 			return nil
 		}
@@ -358,6 +391,7 @@ func startLocked(cfg *config.Config, device tun.Tun, open func(LC.Tun, C.Tunnel,
 		}
 		return errors.Join(err, stopLocked())
 	}
+	setState("running")
 	return nil
 }
 
@@ -365,13 +399,17 @@ func startLocked(cfg *config.Config, device tun.Tun, open func(LC.Tun, C.Tunnel,
 // parser or reload mutates the core's process-global routing/DNS defaults.
 // The host TUN and TCP listener endpoints stay bound. UDP sockets rotate
 // on the same address to discard old receives without losing a fresh packet.
-func quiesceLocked() {
+func quiesceLocked() error {
 	tunnel.OnSuspend()
 	tunnel.EndEmbeddedFlows()
-	socks.PauseEmbeddedUDP()
+	pauseUDP()
 	statistic.DefaultManager.Range(func(c statistic.Tracker) bool { _ = c.Close(); return true })
-	tunnel.WaitEmbeddedFlows()
-	resolver.ResetEmbeddedConnections()
+	if err := tunnel.WaitEmbeddedFlows(); err != nil {
+		setState("stopping")
+		return err
+	}
+	executor.ResetResolverConnections()
+	return nil
 }
 
 // UpdateConfig preserves the old configuration on validation failures.
@@ -380,18 +418,25 @@ func quiesceLocked() {
 func UpdateConfig(yaml string) (err error) {
 	mu.Lock()
 	defer mu.Unlock()
+	if err := beginOperation(); err != nil {
+		return err
+	}
+	defer endOperation()
 	if err := requireRunning(); err != nil {
 		return err
 	}
 	paused := false
 	defer func() {
-		if paused && configActive != nil {
+		if paused && configActive != nil && State() != "stopping" {
 			err = errors.Join(err, resumeLocked())
 		}
 	}()
-	cfg, err := parseConfigBefore(yaml, func() {
-		quiesceLocked()
+	cfg, err := parseConfigBefore(yaml, func() error {
+		if err := quiesceLocked(); err != nil {
+			return err
+		}
 		paused = true
+		return nil
 	})
 	if err != nil {
 		return err
@@ -408,9 +453,13 @@ func UpdateConfig(yaml string) (err error) {
 	cfg.General.Tun = LC.Tun{}
 	configActive = cfg
 	// Internal provider loads need a fresh run; external admission remains suspended.
-	tunnel.BeginEmbeddedFlows()
+	if err = beginFlows(); err != nil {
+		configActive = old
+		closeCandidate(cfg)
+		return err
+	}
 	paused = false
-	if err = executor.ApplyEmbeddedConfig(cfg, socks.ResumeEmbeddedUDP); err != nil {
+	if err = applyCancelable(cfg, resumeUDP); err != nil {
 		closeCandidate(old)
 		return errors.Join(err, stopLocked())
 	}
@@ -429,17 +478,24 @@ func UpdateConfig(yaml string) (err error) {
 func Restart(yaml string, tunFD int32) (err error) {
 	mu.Lock()
 	defer mu.Unlock()
+	if err := beginOperation(); err != nil {
+		return err
+	}
+	defer endOperation()
 	paused := false
 	defer func() {
-		if paused && configActive != nil {
+		if paused && configActive != nil && State() != "stopping" {
 			err = errors.Join(err, resumeLocked())
 		}
 	}()
-	cfg, err := parseConfigBefore(yaml, func() {
+	cfg, err := parseConfigBefore(yaml, func() error {
 		if configActive != nil {
-			quiesceLocked()
+			if err := quiesceLocked(); err != nil {
+				return err
+			}
 			paused = true
 		}
+		return nil
 	})
 	if err != nil {
 		return err
@@ -465,22 +521,36 @@ func Restart(yaml string, tunFD int32) (err error) {
 	return startLocked(cfg, nil, nil)
 }
 
-func Stop() error { mu.Lock(); defer mu.Unlock(); return stopLocked() }
-
 func stopLocked() error {
 	if configActive == nil {
+		if State() == "stopping" {
+			tunnel.EndEmbeddedFlows()
+			if err := tunnel.WaitEmbeddedFlows(); err != nil {
+				return err
+			}
+			if home != "" {
+				setState("stopped")
+			}
+		}
 		return nil
 	}
 	// Stop intake before closing any tracked connection or provider.
 	tunnel.OnSuspend()
 	tunnel.EndEmbeddedFlows()
+	cancelProviderIO(configActive)
 	var errs []error
 	if activeTun != nil {
 		errs = append(errs, activeTun.Close())
 		activeTun = nil
 	}
-	errs = append(errs, executor.StopEmbedded())
+	if err := executor.StopEmbedded(); err != nil && errors.Is(err, context.DeadlineExceeded) {
+		setState("stopping")
+		return errors.Join(append(errs, err)...)
+	} else {
+		errs = append(errs, err)
+	}
 	configActive = nil
+	setState("stopped")
 	requestedTun = LC.Tun{}
 	externalTun = false
 	ca.SwapRoots(nil)
@@ -496,14 +566,18 @@ func ResetNetwork() error {
 	if err := requireRunning(); err != nil {
 		return err
 	}
-	quiesceLocked()
+	if err := quiesceLocked(); err != nil {
+		return err
+	}
 	iface.FlushCache()
 	return resumeLocked()
 }
 
 func resumeLocked() error {
-	tunnel.BeginEmbeddedFlows()
-	if err := socks.ResumeEmbeddedUDP(); err != nil {
+	if err := beginFlows(); err != nil {
+		return err
+	}
+	if err := resumeUDP(); err != nil {
 		return errors.Join(fmt.Errorf("resume UDP listeners: %w", err), stopLocked())
 	}
 	tunnel.OnRunning()
@@ -511,97 +585,3 @@ func resumeLocked() error {
 }
 
 func jsonText(v any) (string, error) { b, err := json.Marshal(v); return string(b), err }
-
-func Proxies() (string, error) {
-	mu.Lock()
-	defer mu.Unlock()
-	if err := requireRunning(); err != nil {
-		return "", err
-	}
-	return jsonText(map[string]any{"proxies": tunnel.Proxies()})
-}
-
-func Rules() (string, error) {
-	mu.Lock()
-	defer mu.Unlock()
-	if err := requireRunning(); err != nil {
-		return "", err
-	}
-	rules := make([]map[string]any, 0)
-	for i, r := range tunnel.Rules() {
-		rules = append(rules, map[string]any{"index": i, "type": r.RuleType().String(), "payload": r.Payload(), "proxy": r.Adapter()})
-	}
-	return jsonText(map[string]any{"rules": rules})
-}
-
-func Connections() (string, error) {
-	mu.Lock()
-	defer mu.Unlock()
-	if err := requireRunning(); err != nil {
-		return "", err
-	}
-	snap := statistic.DefaultManager.Snapshot()
-	if snap.Connections == nil {
-		snap.Connections = []*statistic.TrackerInfo{}
-	}
-	return jsonText(snap)
-}
-
-func Traffic() (string, error) {
-	mu.Lock()
-	defer mu.Unlock()
-	if err := requireRunning(); err != nil {
-		return "", err
-	}
-	up, down := statistic.DefaultManager.Now()
-	totalUp, totalDown := statistic.DefaultManager.Total()
-	return jsonText(map[string]int64{"up": up, "down": down, "uploadTotal": totalUp, "downloadTotal": totalDown})
-}
-
-func SelectProxy(group, proxy string) error {
-	mu.Lock()
-	defer mu.Unlock()
-	if err := requireRunning(); err != nil {
-		return err
-	}
-	g, ok := tunnel.Proxies()[group]
-	if !ok {
-		return fmt.Errorf("group %q not found", group)
-	}
-	s, ok := g.Adapter().(outboundgroup.SelectAble)
-	if !ok {
-		return fmt.Errorf("%q is not selectable", group)
-	}
-	if err := s.Set(proxy); err != nil {
-		return err
-	}
-	cachefile.Cache().SetSelected(group, proxy)
-	return nil
-}
-
-func SetMode(mode string) error {
-	mu.Lock()
-	defer mu.Unlock()
-	if err := requireRunning(); err != nil {
-		return err
-	}
-	var parsed tunnel.TunnelMode
-	if err := parsed.UnmarshalText([]byte(mode)); err != nil {
-		return err
-	}
-	tunnel.SetMode(parsed)
-	return nil
-}
-
-func CloseConnection(id string) error {
-	mu.Lock()
-	defer mu.Unlock()
-	if err := requireRunning(); err != nil {
-		return err
-	}
-	c := statistic.DefaultManager.Get(id)
-	if c == nil {
-		return fmt.Errorf("connection %q not found", id)
-	}
-	return c.Close()
-}

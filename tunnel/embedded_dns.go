@@ -34,7 +34,8 @@ func BindDNSContext(ctx context.Context) (context.Context, func(), error) {
 	if err := ctx.Err(); err != nil {
 		return ctx, nil, err
 	}
-	if !r.register(nil) {
+	release, ok := r.acquire(nil)
+	if !ok {
 		return ctx, nil, context.Canceled
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -42,7 +43,7 @@ func BindDNSContext(ctx context.Context) (context.Context, func(), error) {
 	return ctx, func() {
 		stop()
 		cancel()
-		r.unregister(nil)
+		release()
 	}, nil
 }
 
@@ -53,43 +54,27 @@ func EmbeddedDNSContext(ctx context.Context) bool {
 	return ok
 }
 
-type embeddedDNSSocket struct {
-	io.Closer
-	run  *embeddedFlowRun
-	once sync.Once
-	err  error
-}
+// A pooled DNS socket has its own lifetime beyond the request that opened it.
+// Release on an ordinary Close or cancellation, whichever wins; wait for its
+// real Close before reporting a drained scope.
+type dnsClose func() error
 
-func (s *embeddedDNSSocket) Close() error {
-	s.once.Do(func() {
-		s.err = s.Closer.Close()
-		s.run.mu.Lock()
-		delete(s.run.dnsSockets, s)
-		s.run.mu.Unlock()
-	})
-	return s.err
-}
-
-func (r *embeddedFlowRun) ownDNS(c io.Closer) (*embeddedDNSSocket, bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.ctx.Err() != nil {
+func (r *embeddedFlowRun) ownDNS(c io.Closer) (dnsClose, bool) {
+	release, ok := r.acquire(nil)
+	if !ok {
 		return nil, false
 	}
-	s := &embeddedDNSSocket{Closer: c, run: r}
-	if r.dnsSockets == nil {
-		r.dnsSockets = make(map[*embeddedDNSSocket]struct{})
-	}
-	r.dnsSockets[s] = struct{}{}
-	return s, true
+	closeOnce := sync.OnceValue(func() error { defer release(); return c.Close() })
+	stop := context.AfterFunc(r.ctx, func() { _ = closeOnce() })
+	return func() error { stop(); return closeOnce() }, true
 }
 
 type embeddedDNSConn struct {
 	net.Conn
-	socket *embeddedDNSSocket
+	socket dnsClose
 }
 
-func (c *embeddedDNSConn) Close() error { return c.socket.Close() }
+func (c *embeddedDNSConn) Close() error { return c.socket() }
 
 // Preserve the PacketConn shape for miekg/dns: UDP otherwise becomes TCP.
 type embeddedDNSUDPConn struct {
@@ -107,17 +92,17 @@ func (c *embeddedDNSUDPConn) WriteTo(p []byte, addr net.Addr) (int, error) {
 // Keep all of net.UDPConn's optional OOB methods for the QUIC fast path.
 type embeddedDNSRawUDP struct {
 	*net.UDPConn
-	socket *embeddedDNSSocket
+	socket dnsClose
 }
 
-func (c *embeddedDNSRawUDP) Close() error { return c.socket.Close() }
+func (c *embeddedDNSRawUDP) Close() error { return c.socket() }
 
 type embeddedDNSPacketConn struct {
 	net.PacketConn
-	socket *embeddedDNSSocket
+	socket dnsClose
 }
 
-func (c *embeddedDNSPacketConn) Close() error { return c.socket.Close() }
+func (c *embeddedDNSPacketConn) Close() error { return c.socket() }
 
 func ownDNSConn(ctx context.Context, c net.Conn, err error) (net.Conn, error) {
 	r, _ := ctx.Value(dnsRunKey{}).(*embeddedFlowRun)

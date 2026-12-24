@@ -3,6 +3,7 @@ package dns
 import (
 	"context"
 	"errors"
+	"github.com/metacubex/mihomo/tunnel"
 	"net/netip"
 	"time"
 
@@ -735,3 +736,9 @@ func NewResolver(config Config) (rs Resolvers) {
 }
 
 var ParseNameServer func(servers []string) ([]NameServer, error) // define in config/config.go
+
+func captureDNSContext(ctx context.Context) context.Context { return tunnel.CaptureDNSContext(ctx) }
+func bindDNSContext(ctx context.Context) (context.Context, func(), error) {
+	return tunnel.BindDNSContext(ctx)
+}
+func embeddedDNSContext(ctx context.Context) bool { return tunnel.EmbeddedDNSContext(ctx) }

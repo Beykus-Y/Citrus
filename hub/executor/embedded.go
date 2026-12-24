@@ -2,7 +2,7 @@ package executor
 
 import (
 	"errors"
-	"fmt"
+
 	"io"
 
 	"github.com/metacubex/mihomo/component/resolver"
@@ -12,20 +12,6 @@ import (
 	"github.com/metacubex/mihomo/tunnel"
 	"github.com/metacubex/mihomo/tunnel/statistic"
 )
-
-// CheckEmbeddedListeners verifies the built-in client endpoints and configured
-// inbounds after applying config. The executor historically logs listener
-// errors rather than returning them; an embedding app must get an error.
-func CheckEmbeddedListeners(cfg *config.Config) error {
-	g := cfg.General
-	if err := listener.CheckEmbeddedPorts(g.Port, g.SocksPort, g.MixedPort); err != nil {
-		return err
-	}
-	if failed := listener.FailedInboundListeners(); failed != 0 {
-		return fmt.Errorf("%d configured inbound listener(s) failed", failed)
-	}
-	return nil
-}
 
 // StopEmbedded stops the core's runtime without exiting the host process.
 // The SDK closes its own TUN listener before calling this method. Long-lived
@@ -44,12 +30,14 @@ func StopEmbedded() error {
 	})
 	// EndEmbeddedFlows has already canceled admission and closed pending TCP
 	// handshakes. Closing tracked outbounds above unblocks established relays.
-	tunnel.WaitEmbeddedFlows()
+	if err := tunnel.WaitEmbeddedFlows(); err != nil {
+		return err
+	}
 	updateListeners(&config.General{}, nil, true)
 	listener.PatchTunnel(nil, tunnel.Tunnel)
 	listener.Cleanup()
 	resolver.StoreFakePoolState()
-	resolver.ResetEmbeddedConnections()
+	ResetResolverConnections()
 	updateDNS(&config.DNS{}, false)
 	updateNTP(&config.NTP{})
 	oldProxies, oldProviders := tunnel.UpdateProxies(nil, nil)
@@ -77,4 +65,14 @@ func StopEmbedded() error {
 	closeRemovedWireGuardDevices(map[string]C.Proxy{}, nil)
 	statistic.DefaultManager.ResetStatistic()
 	return errors.Join(errs...)
+}
+
+// ResetResolverConnections synchronously clears the core resolver transports
+// after intake drains and before a new platform network/configuration is used.
+func ResetResolverConnections() {
+	for _, r := range []resolver.Resolver{resolver.DefaultResolver, resolver.ProxyServerHostResolver, resolver.DirectHostResolver, resolver.SystemResolver} {
+		if r != nil {
+			r.ResetConnection()
+		}
+	}
 }

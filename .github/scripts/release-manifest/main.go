@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -61,6 +62,7 @@ func main() {
 		fatal(err.Error())
 	}
 	var artifacts []artifact
+	coreArtifacts := 0
 	for _, entry := range entries {
 		name := entry.Name()
 		if entry.IsDir() || (!strings.HasSuffix(name, ".gz") && !strings.HasSuffix(name, ".zip")) || !strings.HasPrefix(name, "citrus-") || !strings.Contains(name, "-"+*version) {
@@ -70,16 +72,22 @@ func main() {
 		if !ok {
 			fatal("cannot identify platform for " + name)
 		}
-		path := filepath.Join(*dir, name)
-		data, err := os.ReadFile(path)
+		file, err := os.Open(filepath.Join(*dir, name))
 		if err != nil {
 			fatal(err.Error())
 		}
-		info, _ := entry.Info()
-		sum := sha256.Sum256(data)
-		artifacts = append(artifacts, artifact{Name: name, GOOS: goos, GOARCH: goarch, Size: info.Size(), SHA256: hex.EncodeToString(sum[:])})
+		hash := sha256.New()
+		size, err := io.Copy(hash, file)
+		file.Close()
+		if err != nil {
+			fatal(err.Error())
+		}
+		artifacts = append(artifacts, artifact{Name: name, GOOS: goos, GOARCH: goarch, Size: size, SHA256: hex.EncodeToString(hash.Sum(nil))})
+		if !strings.HasPrefix(name, "citrus-sdk-") {
+			coreArtifacts++
+		}
 	}
-	if len(artifacts) == 0 {
+	if coreArtifacts == 0 {
 		fatal("no core update artifacts")
 	}
 	sort.Slice(artifacts, func(i, j int) bool { return artifacts[i].Name < artifacts[j].Name })
@@ -109,11 +117,27 @@ func main() {
 	}
 }
 
-// assetPlatform returns the GOOS and GOARCH of a core asset named
+// assetPlatform returns GOOS and GOARCH for SDK bundles and core assets named
 // citrus-<goos>-<output>-<version>.<ext>, where output is the build matrix's
 // name for the variant (amd64-v3, armv7, loong64-abi2, arm64-v8, ...). The
 // updater compares GOARCH with runtime.GOARCH, so it must be the bare value.
 func assetPlatform(name, version string) (goos, goarch string, ok bool) {
+	// SDK bundles are additional signed assets, not core updater candidates.
+	if sdk, isSDK := strings.CutPrefix(name, "citrus-sdk-"); isSDK {
+		target, versionMatches := strings.CutSuffix(sdk, "-"+version+".zip")
+		if !versionMatches {
+			return "", "", false
+		}
+		switch target {
+		case "android", "ios", "source":
+			return target, "universal", true
+		case "linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64", "windows-amd64", "windows-arm64":
+			goos, goarch, _ = strings.Cut(target, "-")
+			return goos, goarch, true
+		default:
+			return "", "", false
+		}
+	}
 	base := strings.TrimSuffix(strings.TrimSuffix(name, ".gz"), ".zip")
 	base = strings.TrimSuffix(base, "-"+version)
 	parts := strings.Split(base, "-")

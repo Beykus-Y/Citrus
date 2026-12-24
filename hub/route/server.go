@@ -168,22 +168,14 @@ func router(isDebug bool, secret string, dohServer string, cors Cors, legacyWebS
 			}())
 		}
 		r.Get("/", hello)
-		r.Get("/logs", getLogs)
-		r.Get("/events", getEvents)
-		r.Get("/traffic", traffic)
+		mountControlRoutes(r, false)
 		r.Get("/traffic/users", trafficUsers)
 		r.Mount("/limits", limitsRouter())
 		r.Get("/memory", memory)
 		r.Get("/metrics", getMetrics)
 		r.Get("/version", version)
 		r.Mount("/configs", configRouter())
-		r.Mount("/proxies", proxyRouter())
-		r.Mount("/group", groupRouter())
-		r.Mount("/rules", ruleRouter())
-		r.Mount("/connections", connectionRouter())
 		r.Mount("/inbounds", inboundRouter())
-		r.Mount("/providers/proxies", proxyProviderRouter())
-		r.Mount("/providers/rules", ruleProviderRouter())
 		r.Mount("/cache", cacheRouter())
 		r.Mount("/dns", dnsRouter())
 		r.Mount("/storage", storageRouter())
@@ -403,6 +395,14 @@ func hello(w http.ResponseWriter, r *http.Request) {
 	render.JSON(w, r, render.M{"hello": "citrus"})
 }
 
+// TrafficSnapshot is shared by the streaming handler and in-process callers.
+func TrafficSnapshot() Traffic {
+	t := statistic.DefaultManager
+	up, down := t.Now()
+	upTotal, downTotal := t.Total()
+	return Traffic{Up: up, Down: down, UpTotal: upTotal, DownTotal: downTotal}
+}
+
 func traffic(w http.ResponseWriter, r *http.Request) {
 	var wsConn net.Conn
 	if r.Header.Get("Upgrade") == "websocket" {
@@ -421,19 +421,16 @@ func traffic(w http.ResponseWriter, r *http.Request) {
 
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
-	t := statistic.DefaultManager
 	buf := &bytes.Buffer{}
 	var err error
-	for range tick.C {
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-tick.C:
+		}
 		buf.Reset()
-		up, down := t.Now()
-		upTotal, downTotal := t.Total()
-		if err := json.NewEncoder(buf).Encode(Traffic{
-			Up:        up,
-			Down:      down,
-			UpTotal:   upTotal,
-			DownTotal: downTotal,
-		}); err != nil {
+		if err := json.NewEncoder(buf).Encode(TrafficSnapshot()); err != nil {
 			break
 		}
 
@@ -535,6 +532,10 @@ func getLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if isEmbeddedRequest(r) && level < log.Level() {
+		level = log.Level()
+	}
+
 	var wsConn net.Conn
 	if r.Header.Get("Upgrade") == "websocket" {
 		var err error
@@ -565,7 +566,17 @@ func getLogs(w http.ResponseWriter, r *http.Request) {
 		close(ch)
 	}()
 
-	for logM := range ch {
+	for {
+		var logM log.Event
+		select {
+		case <-r.Context().Done():
+			return
+		case ev, ok := <-ch:
+			if !ok {
+				return
+			}
+			logM = ev
+		}
 		if logM.LogLevel < level {
 			continue
 		}

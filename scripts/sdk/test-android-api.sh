@@ -8,6 +8,7 @@ trap 'rm -rf "$work"' EXIT
 unzip -p dist/android/Citrus.aar classes.jar > "$work/classes.jar"
 cat > "$work/CitrusApiSmoke.java" <<'JAVA'
 import io.github.getmikan.citrus.sdk.Sdk;
+import io.github.getmikan.citrus.sdk.ControlStream;
 import io.github.getmikan.citrus.sdk.SocketProtector;
 public final class CitrusApiSmoke {
     public static void smoke(String directory, String config, SocketProtector protector) throws Exception {
@@ -23,6 +24,13 @@ public final class CitrusApiSmoke {
             Sdk.connections();
             Sdk.traffic();
             Sdk.logs();
+            Sdk.control("GET", "/proxies", "");
+            ControlStream stream = Sdk.openControlStream("/traffic");
+            try {
+                stream.next();
+            } finally {
+                stream.close();
+            }
             Sdk.resetNetwork();
             Sdk.setMode("rule");
             Sdk.selectProxy("Example", "DIRECT");

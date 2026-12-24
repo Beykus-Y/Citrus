@@ -29,6 +29,9 @@ func startLogCapture() {
 	go func() {
 		defer close(done)
 		for ev := range sub {
+			if ev.LogLevel < log.Level() {
+				continue
+			}
 			if len(ev.Payload) > maxLogChars {
 				ev.Payload = ev.Payload[:maxLogChars] + "…"
 			}
@@ -58,6 +61,9 @@ func Logs() (string, error) {
 	defer logMu.Unlock()
 	entries := make([]map[string]string, 0, len(logEntries))
 	for _, e := range logEntries {
+		if e.LogLevel < log.Level() {
+			continue
+		}
 		entries = append(entries, map[string]string{"level": e.Type(), "message": e.Payload})
 	}
 	return jsonText(map[string]any{"logs": entries})

@@ -77,6 +77,7 @@ type ListenerHandler struct {
 	Inet6Address          []netip.Prefix
 	DisableICMPForwarding bool
 	closed                *atomic.Bool
+	lifetime              context.Context
 }
 
 var emptyAddressSet = []*netipx.IPSet{{}}
@@ -367,6 +368,7 @@ func newListener(options LC.Tun, tunnel C.Tunnel, device tun.Tun, additions ...i
 	if device != nil {
 		ctx, l.cancel = context.WithCancel(ctx)
 	}
+	handler.lifetime = ctx
 	created := l
 	defer func() {
 		if err != nil {

@@ -5,10 +5,10 @@ import (
 	"net"
 	"sync"
 	"sync/atomic"
+	"time"
 
-	"github.com/metacubex/mihomo/component/nat"
+	N "github.com/metacubex/mihomo/common/net"
 	C "github.com/metacubex/mihomo/constant"
-	icontext "github.com/metacubex/mihomo/context"
 )
 
 // The standalone CLI never installs this gate. In-process SDK users can
@@ -17,37 +17,35 @@ import (
 var embeddedFlows atomic.Pointer[embeddedFlowRun]
 
 type embeddedFlowRun struct {
-	udp        nat.Table
-	ctx        context.Context
-	cancel     context.CancelFunc
-	mu         sync.Mutex
-	pending    map[net.Conn]int
-	dnsSockets map[*embeddedDNSSocket]struct{}
-	workers    sync.WaitGroup
+	ctx       context.Context
+	cancel    context.CancelFunc
+	mu        sync.Mutex
+	workers   sync.WaitGroup
+	drainOnce sync.Once
+	drained   chan struct{}
 }
 
-func BeginEmbeddedFlows() {
-	ctx, cancel := context.WithCancel(context.Background())
-	r := &embeddedFlowRun{cancel: cancel, pending: make(map[net.Conn]int)}
-	r.ctx = context.WithValue(ctx, dnsRunKey{}, r)
-	if old := embeddedFlows.Swap(r); old != nil {
+// BeginEmbeddedFlows never replaces a scope until every active worker, including
+// the NAT reader's deferred deletion, has finished. The native NAT table can
+// therefore be reused without late cleanup deleting a newer mapping.
+func BeginEmbeddedFlows() error {
+	if old := embeddedFlows.Load(); old != nil {
 		old.stop()
+		if err := WaitEmbeddedFlows(); err != nil {
+			return err
+		}
 	}
+	ctx, cancel := context.WithCancel(context.Background())
+	r := &embeddedFlowRun{drained: make(chan struct{}), cancel: cancel}
+	r.ctx = context.WithValue(ctx, dnsRunKey{}, r)
+	embeddedFlows.Store(r)
+	return nil
 }
 
 func EndEmbeddedFlows() {
 	if r := embeddedFlows.Load(); r != nil {
 		r.stop()
 	}
-}
-
-// Keep an old UDP sender and its deferred cleanup on the old table even if
-// a new generation immediately reuses the same client address.
-func (r *embeddedFlowRun) udpTable() *nat.Table {
-	if r == nil {
-		return natTable
-	}
-	return &r.udp
 }
 
 func (r *embeddedFlowRun) context() context.Context {
@@ -60,55 +58,23 @@ func (r *embeddedFlowRun) context() context.Context {
 func (r *embeddedFlowRun) stop() {
 	r.mu.Lock()
 	r.cancel()
-	pending := make([]net.Conn, 0, len(r.pending))
-	for c := range r.pending {
-		pending = append(pending, c)
-	}
-	clear(r.pending)
-	dnsSockets := make([]*embeddedDNSSocket, 0, len(r.dnsSockets))
-	for c := range r.dnsSockets {
-		dnsSockets = append(dnsSockets, c)
-	}
-	clear(r.dnsSockets)
 	r.mu.Unlock()
-	for _, c := range pending {
-		_ = c.Close()
-	}
-	for _, c := range dnsSockets {
-		_ = c.Close()
-	}
 }
 
-// Admit a worker under the same lock as stop; for TCP also track its
-// socket immediately, before it has an outbound tracker.
-func (r *embeddedFlowRun) register(c net.Conn) bool {
+// Acquire joins work to this lifetime; use the core's normal connection I/O
+// interrupter for a blocked handshake rather than a second socket registry.
+func (r *embeddedFlowRun) acquire(c net.Conn) (finish func(), ok bool) {
 	if r == nil {
-		return true
+		return func() {}, true
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.ctx.Err() != nil {
-		return false
+	if !r.admitTracker(func() { r.workers.Add(1) }) {
+		return nil, false
 	}
-	r.workers.Add(1)
-	if c != nil {
-		r.pending[c]++
+	if c == nil {
+		return r.workers.Done, true
 	}
-	return true
-}
-
-func (r *embeddedFlowRun) unregister(c net.Conn) {
-	if r == nil {
-		return
-	}
-	r.mu.Lock()
-	if r.pending[c] > 1 {
-		r.pending[c]--
-	} else {
-		delete(r.pending, c)
-	}
-	r.mu.Unlock()
-	r.workers.Done()
+	end := N.SetupContextForConn(r.ctx, c)
+	return func() { end(nil); r.workers.Done() }, true
 }
 
 // admitTracker serializes late tracker admission with stop. Stop cancels
@@ -130,10 +96,18 @@ func (r *embeddedFlowRun) admitTracker(f func()) bool {
 
 // WaitEmbeddedFlows joins the canceled generation after its tracked outbound
 // sockets have been closed. No new root worker can register after stop().
-func WaitEmbeddedFlows() {
+func WaitEmbeddedFlows() error {
 	if r := embeddedFlows.Load(); r != nil {
-		r.workers.Wait()
+		r.drainOnce.Do(func() { go func() { r.workers.Wait(); close(r.drained) }() })
+		timer := time.NewTimer(750 * time.Millisecond)
+		defer timer.Stop()
+		select {
+		case <-r.drained:
+		case <-timer.C:
+			return context.DeadlineExceeded
+		}
 	}
+	return nil
 }
 
 // A child is retained before starting its goroutine while its parent already
@@ -149,31 +123,14 @@ func (r *embeddedFlowRun) childDone() {
 	}
 }
 
-// BindTCPIngress is an internal, optional hook for the three embedded TCP
-// client listeners. Capture the generation before parsing any client data.
-// An old listener cannot register in the next run: the SDK closes it before
-// that run is installed, and we check its closed flag *after* loading the run.
-func (t tunnel) BindTCPIngress(c net.Conn, closed func() bool) (C.Tunnel, func()) {
+// TrackTCPIngress owns an accepted socket before its protocol handshake.
+func TrackTCPIngress(c net.Conn, closed func() bool) (func(), bool) {
 	r := embeddedFlows.Load()
-	if r == nil {
-		return t, nil // CLI
+	if closed() || Status() != Running {
+		return nil, false
 	}
-	if closed() || Status() != Running || !r.register(c) {
-		return nil, nil
-	}
-	return boundTCPIngress{tunnel: t, run: r}, func() { r.unregister(c) }
+	return r.acquire(c)
 }
-
-type boundTCPIngress struct {
-	tunnel
-	run *embeddedFlowRun
-}
-
-func (t boundTCPIngress) HandleTCPConn(c net.Conn, m *C.Metadata) {
-	handleTCPConnForRun(icontext.NewConnContext(c, m), t.run)
-}
-
-func (t tunnel) EmbeddedFlowActive() bool { return embeddedFlows.Load() != nil }
 
 // BindUDPIngress captures a receive generation before a blocking socket read.
 // It does not retain a worker across the read: a listener with no datagrams
@@ -207,7 +164,11 @@ func bindEmbeddedWork(r *embeddedFlowRun, ctx context.Context, c net.Conn, close
 	if r == nil {
 		return ctx, nil, true // CLI
 	}
-	if closed() || ctx.Err() != nil || Status() != Running || !r.register(c) {
+	if closed() || ctx.Err() != nil || Status() != Running {
+		return ctx, nil, false
+	}
+	release, ok := r.acquire(c)
+	if !ok {
 		return ctx, nil, false
 	}
 	ctx, cancel := context.WithCancel(context.WithValue(ctx, dnsRunKey{}, r))
@@ -215,6 +176,6 @@ func bindEmbeddedWork(r *embeddedFlowRun, ctx context.Context, c net.Conn, close
 	return ctx, func() {
 		stop()
 		cancel()
-		r.unregister(c)
+		release()
 	}, true
 }

@@ -44,6 +44,19 @@ func (d *packetDevice) Close() error {
 	return nil
 }
 
+// A packet tunnel may change uplink without restarting. Keep IPv6 routes
+// from the host configuration even when the core's startup probe is IPv4-only.
+func preservePacketIPv6(platform string, enabled bool, requested []netip.Prefix, o *LC.Tun) error {
+	if platform != "ios" || !enabled {
+		return nil
+	}
+	if len(requested) == 0 {
+		return errors.New("IPv6 enabled without an IPv6 tunnel prefix; refusing an unprotected tunnel")
+	}
+	o.Inet6Address = requested
+	return nil
+}
+
 // configureTun runs exactly once under the SDK lifecycle lock before the
 // listener starts. The host owns routes and addresses. Mipstack accepts raw IP
 // buffers without utun headers or a platform-specific TUN file descriptor.
