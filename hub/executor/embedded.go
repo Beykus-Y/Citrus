@@ -49,7 +49,7 @@ func StopEmbedded() error {
 	listener.PatchTunnel(nil, tunnel.Tunnel)
 	listener.Cleanup()
 	resolver.StoreFakePoolState()
-	resolver.ResetConnection()
+	resolver.ResetEmbeddedConnections()
 	updateDNS(&config.DNS{}, false)
 	updateNTP(&config.NTP{})
 	oldProxies, oldProviders := tunnel.UpdateProxies(nil, nil)

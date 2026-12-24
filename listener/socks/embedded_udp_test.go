@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -41,11 +42,15 @@ func (c *gatedUDPRead) WaitReadFrom() ([]byte, func(), net.Addr, error) {
 
 type gatedUDPListenConfig struct {
 	C.InboundListenConfig
-	conn *gatedUDPRead
+	conn   *gatedUDPRead
+	opened atomic.Bool
 }
 
-func (c gatedUDPListenConfig) ListenPacket(context.Context, string, string) (net.PacketConn, error) {
-	return c.conn, nil
+func (c *gatedUDPListenConfig) ListenPacket(_ context.Context, network, addr string) (net.PacketConn, error) {
+	if c.opened.CompareAndSwap(false, true) {
+		return c.conn, nil
+	}
+	return net.ListenPacket(network, addr)
 }
 
 // Test a socket read that starts in one generation and hands the datagram
@@ -67,7 +72,7 @@ func TestEmbeddedUDPReceiveGeneration(t *testing.T) {
 	var resumeOnce sync.Once
 	resume := func() { resumeOnce.Do(func() { close(held.resume) }) }
 	defer resume()
-	listener, err := socks.NewUDPWithConfig(LC.AuthServer{Listen: pc.LocalAddr().String(), AuthStore: authStore.Nil}, gatedUDPListenConfig{conn: held}, tunnel.Tunnel)
+	listener, err := socks.NewUDPWithConfig(LC.AuthServer{Listen: pc.LocalAddr().String(), AuthStore: authStore.Nil}, &gatedUDPListenConfig{conn: held}, tunnel.Tunnel)
 	if err != nil {
 		pc.Close()
 		t.Fatal(err)
@@ -99,11 +104,12 @@ func TestEmbeddedUDPReceiveGeneration(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("datagram never reached receive barrier")
 	}
-	// The same listener remains bound across ResetNetwork. A mere l.closed
-	// check cannot pass this test: the datagram belongs to the old run.
+	// The listener must rebind the same endpoint, even while a completed old
+	// receive has not handed its packet off yet.
 	if err := sdk.ResetNetwork(); err != nil {
 		t.Fatal(err)
 	}
+	send("fresh")
 	resume()
 	select {
 	case <-held.released:
@@ -112,7 +118,6 @@ func TestEmbeddedUDPReceiveGeneration(t *testing.T) {
 	}
 	// A new datagram from exactly the same client is forwarded, and the
 	// target sees only the fresh payload. An old datagram cannot precede it.
-	send("fresh")
 	var buf [64]byte
 	_ = target.SetReadDeadline(time.Now().Add(5 * time.Second))
 	n, _, err := target.ReadFrom(buf[:])

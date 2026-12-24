@@ -523,14 +523,11 @@ func TestReloadQuiescesTrafficBeforeParsing(t *testing.T) {
 	}
 	requireUDP := func() {
 		t.Helper()
-		// An idle read spanning a generation boundary is intentionally dropped.
-		for tries := 0; tries < 10; tries++ {
-			if err := udpRound(); err == nil {
-				return
-			}
+		if err := udpRound(); err != nil {
+			t.Fatalf("first UDP echo failed: %v", err)
 		}
-		t.Fatal("UDP echo did not recover")
 	}
+
 	if err := tcpRound(tcp); err != nil {
 		t.Fatal(err)
 	}
@@ -629,4 +626,59 @@ func TestReloadQuiescesTrafficBeforeParsing(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireUDP()
+}
+
+// An idle blocking recv must not consume the first *fresh* datagram after
+// ResetNetwork. Check every client UDP endpoint and never resend the probe.
+func TestResetNetworkFirstDatagram(t *testing.T) {
+	defer Stop()
+	mixedPort, socksPort, namedPort := pickPort(t), pickPort(t), pickPort(t)
+	for socksPort == mixedPort {
+		socksPort = pickPort(t)
+	}
+	for namedPort == mixedPort || namedPort == socksPort {
+		namedPort = pickPort(t)
+	}
+	conf := fmt.Sprintf("mode: rule\nlog-level: info\nmixed-port: %d\nsocks-port: %d\nlisteners: [{name: named, type: mixed, listen: 127.0.0.1, port: %d, udp: true}]\nrules: [\"MATCH,REJECT\"]\n", mixedPort, socksPort, namedPort)
+	if err := Start(conf, -1); err != nil {
+		t.Fatal(err)
+	}
+	for reset := 0; reset < 4; reset++ {
+		// Confirm that the idle receive on every socket can route one datagram.
+		if reset > 0 {
+			if err := ResetNetwork(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, port := range []int{mixedPort, socksPort, namedPort} {
+			probe := fmt.Sprintf("probe-%d-%d.example.test", reset, port)
+			packet, err := socks5.EncodeUDPPacket(socks5.ParseAddr(probe+":4321"), []byte("loopback-test"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, err := net.Dial("udp4", fmt.Sprintf("127.0.0.1:%d", port))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = c.Write(packet)
+			c.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			deadline := time.Now().Add(time.Second)
+			for {
+				logs, err := Logs()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if strings.Contains(logs, probe) {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("first datagram after reset %d did not reach port %d", reset, port)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
+	}
 }

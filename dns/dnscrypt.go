@@ -337,7 +337,7 @@ func (c *dnsCryptClient) ExchangeContext(ctx context.Context, m *D.Msg) (*D.Msg,
 	}
 	if err != nil && ctx.Err() == nil {
 		// The resolver may have rotated its keys: look for a new certificate.
-		c.refreshAsync()
+		c.refreshAsync(ctx)
 	}
 	return msg, err
 }
@@ -444,11 +444,12 @@ func (c *dnsCryptClient) getSession(ctx context.Context) (*dnsCryptSession, erro
 	now := c.now()
 	if s := c.session.Load(); s != nil && s.cert.validAt(now) {
 		if !now.Before(s.refreshAt) {
-			c.refreshAsync()
+			c.refreshAsync(ctx)
 		}
 		return s, nil
 	}
-	ch := c.group.DoChan("cert", c.fetchSession)
+	scope := detachedDNSContext(ctx)
+	ch := c.group.DoChan("cert", func() (any, error) { return c.fetchSession(scope) })
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
@@ -460,15 +461,21 @@ func (c *dnsCryptClient) getSession(ctx context.Context) (*dnsCryptSession, erro
 	}
 }
 
-func (c *dnsCryptClient) refreshAsync() {
+func (c *dnsCryptClient) refreshAsync(ctx context.Context) {
 	if c.now().UnixNano() < c.retryAt.Load() {
 		return
 	}
-	c.group.DoChan("cert", c.fetchSession) // buffered channel, the result is not needed
+	scope := detachedDNSContext(ctx)
+	c.group.DoChan("cert", func() (any, error) { return c.fetchSession(scope) }) // buffered channel, the result is not needed
 }
 
-func (c *dnsCryptClient) fetchSession() (any, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), DefaultTimeout)
+func (c *dnsCryptClient) fetchSession(ctx context.Context) (any, error) {
+	ctx, done, err := bindDNSContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	ctx, cancel := context.WithTimeout(ctx, DefaultTimeout)
 	defer cancel()
 	sess, err := c.fetchSessionContext(ctx)
 	// Rate-limit background fetches (failed queries also trigger them); a

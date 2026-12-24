@@ -73,7 +73,10 @@ geometry is immutable on UpdateConfig; restart to replace it. A parser error
 keeps the active configuration. Full parsing and application of a new configuration
 quiesce the current traffic generation; existing TCP/UDP flows may reconnect
 even after a rejected candidate, and datagrams overlapping the transition may
-be dropped. An apply/runtime error can stop the engine,
+be dropped. SOCKS/mixed UDP listeners rebind their same endpoints before
+readiness; new datagrams after a completed transition are not discarded by an
+old blocking receive. The old DNS generation is canceled and its upstream
+sockets closed before state/configuration changes. An apply/runtime error can stop the engine,
 so check State and recover explicitly. Stop releases the active engine, but
 the process-global home and persistent cache identity remain. Recent log
 capture is bounded to 256 entries.

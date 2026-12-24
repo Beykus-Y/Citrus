@@ -27,7 +27,14 @@ func NewDNSDialer(r resolver.Resolver, proxyAdapter C.ProxyAdapter, proxyName st
 	return &DNSDialer{r: r, proxyAdapter: proxyAdapter, proxyName: proxyName}
 }
 
-func (d *DNSDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+func (d *DNSDialer) DialContext(ctx context.Context, network, addr string) (c net.Conn, err error) {
+	ctx, done, err := BindDNSContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	defer func() { c, err = ownDNSConn(ctx, c, err) }()
+
 	r := d.r
 	proxyName := d.proxyName
 	proxyAdapter := d.proxyAdapter
@@ -37,7 +44,7 @@ func (d *DNSDialer) DialContext(ctx context.Context, network, addr string) (net.
 		NetWork: C.TCP,
 		Type:    C.INNER,
 	}
-	err := metadata.SetRemoteAddress(addr) // tcp can resolve host by remote
+	err = metadata.SetRemoteAddress(addr) // tcp can resolve host by remote
 	if err != nil {
 		return nil, err
 	}
@@ -128,7 +135,14 @@ func (d *DNSDialer) DialContext(ctx context.Context, network, addr string) (net.
 
 }
 
-func (d *DNSDialer) ListenPacket(ctx context.Context, network, addr string) (net.PacketConn, error) {
+func (d *DNSDialer) ListenPacket(ctx context.Context, network, addr string) (c net.PacketConn, err error) {
+	ctx, done, err := BindDNSContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	defer func() { c, err = ownDNSPacketConn(ctx, c, err) }()
+
 	r := d.r
 	proxyAdapter := d.proxyAdapter
 	proxyName := d.proxyName
@@ -137,7 +151,7 @@ func (d *DNSDialer) ListenPacket(ctx context.Context, network, addr string) (net
 		NetWork: C.UDP,
 		Type:    C.INNER,
 	}
-	err := metadata.SetRemoteAddress(addr)
+	err = metadata.SetRemoteAddress(addr)
 	if err != nil {
 		return nil, err
 	}

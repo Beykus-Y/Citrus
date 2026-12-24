@@ -40,6 +40,10 @@ func (c *client) ExchangeContext(ctx context.Context, m *D.Msg) (*D.Msg, error) 
 		return nil, err
 	}
 	defer conn.Close()
+	if embeddedDNSContext(ctx) {
+		stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+		defer stop()
+	}
 
 	// miekg/dns ExchangeContext doesn't respond to context cancel.
 	// this is a workaround
@@ -61,7 +65,7 @@ func (c *client) ExchangeContext(ctx context.Context, m *D.Msg) (*D.Msg, error) 
 		msg, _, err := dClient.ExchangeWithConn(m, dConn)
 
 		// Resolvers MUST resend queries over TCP if they receive a truncated UDP response (with TC=1 set)!
-		if msg != nil && msg.Truncated && network == "udp" {
+		if msg != nil && msg.Truncated && network == "udp" && (!embeddedDNSContext(ctx) || ctx.Err() == nil) {
 			network = "tcp"
 			log.Debugln("[DNS] Truncated reply from %s:%s for %s over UDP, retrying over TCP", c.host, c.port, m.Question[0].String())
 			var tcpConn net.Conn
@@ -71,6 +75,10 @@ func (c *client) ExchangeContext(ctx context.Context, m *D.Msg) (*D.Msg, error) 
 				return
 			}
 			defer tcpConn.Close()
+			if embeddedDNSContext(ctx) {
+				stop := context.AfterFunc(ctx, func() { _ = tcpConn.Close() })
+				defer stop()
+			}
 			dConn.Conn = tcpConn
 			msg, _, err = dClient.ExchangeWithConn(m, dConn)
 		}
@@ -80,6 +88,10 @@ func (c *client) ExchangeContext(ctx context.Context, m *D.Msg) (*D.Msg, error) 
 
 	select {
 	case <-ctx.Done():
+		if embeddedDNSContext(ctx) {
+			_ = conn.Close()
+			<-ch // join the real exchange (including a possible TCP fallback)
+		}
 		return nil, ctx.Err()
 	case ret := <-ch:
 		return ret.msg, ret.err

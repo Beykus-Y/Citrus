@@ -26,6 +26,7 @@ import (
 	"github.com/metacubex/mihomo/hub/executor"
 	LC "github.com/metacubex/mihomo/listener/config"
 	"github.com/metacubex/mihomo/listener/sing_tun"
+	"github.com/metacubex/mihomo/listener/socks"
 	"github.com/metacubex/mihomo/tunnel"
 	"github.com/metacubex/mihomo/tunnel/statistic"
 	"github.com/metacubex/sing-tun"
@@ -164,6 +165,15 @@ func parseConfigBefore(yaml string, beforeParse func()) (*config.Config, error) 
 	if beforeParse != nil {
 		beforeParse()
 	}
+	// The full parser can fetch geodata. Give its DNS work a temporary
+	// generation while external admissions remain suspended, and join it
+	// before applying (or rejecting) this candidate.
+	tunnel.BeginEmbeddedFlows()
+	defer func() {
+		tunnel.EndEmbeddedFlows()
+		tunnel.WaitEmbeddedFlows()
+		resolver.ResetEmbeddedConnections()
+	}()
 	cfg, err := config.ParseRawConfig(raw)
 	if err != nil {
 		return nil, err
@@ -353,18 +363,21 @@ func startLocked(cfg *config.Config, device tun.Tun, open func(LC.Tun, C.Tunnel,
 
 // quiesceLocked closes admission and joins every admitted flow before a
 // parser or reload mutates the core's process-global routing/DNS defaults.
-// The listeners and host TUN stay bound, but existing flows reconnect.
+// The host TUN and TCP listener endpoints stay bound. UDP sockets rotate
+// on the same address to discard old receives without losing a fresh packet.
 func quiesceLocked() {
 	tunnel.OnSuspend()
 	tunnel.EndEmbeddedFlows()
+	socks.PauseEmbeddedUDP()
 	statistic.DefaultManager.Range(func(c statistic.Tracker) bool { _ = c.Close(); return true })
 	tunnel.WaitEmbeddedFlows()
+	resolver.ResetEmbeddedConnections()
 }
 
 // UpdateConfig preserves the old configuration on validation failures.
 // Once full parsing starts, active flows may be closed even on a rejected
 // candidate. TUN geometry is immutable across reload.
-func UpdateConfig(yaml string) error {
+func UpdateConfig(yaml string) (err error) {
 	mu.Lock()
 	defer mu.Unlock()
 	if err := requireRunning(); err != nil {
@@ -373,8 +386,7 @@ func UpdateConfig(yaml string) error {
 	paused := false
 	defer func() {
 		if paused && configActive != nil {
-			tunnel.BeginEmbeddedFlows()
-			tunnel.OnRunning()
+			err = errors.Join(err, resumeLocked())
 		}
 	}()
 	cfg, err := parseConfigBefore(yaml, func() {
@@ -398,7 +410,7 @@ func UpdateConfig(yaml string) error {
 	// Internal provider loads need a fresh run; external admission remains suspended.
 	tunnel.BeginEmbeddedFlows()
 	paused = false
-	if err = executor.ApplyEmbeddedConfig(cfg, nil); err != nil {
+	if err = executor.ApplyEmbeddedConfig(cfg, socks.ResumeEmbeddedUDP); err != nil {
 		closeCandidate(old)
 		return errors.Join(err, stopLocked())
 	}
@@ -414,14 +426,13 @@ func UpdateConfig(yaml string) error {
 // Restart validates before replacing the engine (full parsing may interrupt active flows).
 // The caller must pass a live FD again
 // if using external Android VPN. On iOS use Stop then StartPacketFlow.
-func Restart(yaml string, tunFD int32) error {
+func Restart(yaml string, tunFD int32) (err error) {
 	mu.Lock()
 	defer mu.Unlock()
 	paused := false
 	defer func() {
 		if paused && configActive != nil {
-			tunnel.BeginEmbeddedFlows()
-			tunnel.OnRunning()
+			err = errors.Join(err, resumeLocked())
 		}
 	}()
 	cfg, err := parseConfigBefore(yaml, func() {
@@ -487,8 +498,14 @@ func ResetNetwork() error {
 	}
 	quiesceLocked()
 	iface.FlushCache()
-	resolver.ResetConnection()
+	return resumeLocked()
+}
+
+func resumeLocked() error {
 	tunnel.BeginEmbeddedFlows()
+	if err := socks.ResumeEmbeddedUDP(); err != nil {
+		return errors.Join(fmt.Errorf("resume UDP listeners: %w", err), stopLocked())
+	}
 	tunnel.OnRunning()
 	return nil
 }

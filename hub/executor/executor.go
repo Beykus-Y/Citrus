@@ -154,9 +154,8 @@ func applyConfig(cfg *config.Config, force, embedded bool, beforeRunning func() 
 	tunnel.OnRunning()
 	if !embedded {
 		updateUpdater(cfg)
-	}
-
-	resolver.ResetConnection()
+		resolver.ResetConnection()
+	} // Embedded reloads drained and reset old DNS work before parsing.
 	eventbus.PublishConfigReload(nil)
 	return nil
 }

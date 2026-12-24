@@ -55,6 +55,7 @@ type Resolver struct {
 }
 
 func (r *Resolver) LookupIPPrimaryIPv4(ctx context.Context, host string) (ips []netip.Addr, err error) {
+	ctx = captureDNSContext(ctx)
 	ch := make(chan []netip.Addr, 1)
 	go func() {
 		defer close(ch)
@@ -79,6 +80,7 @@ func (r *Resolver) LookupIPPrimaryIPv4(ctx context.Context, host string) (ips []
 }
 
 func (r *Resolver) LookupIP(ctx context.Context, host string) (ips []netip.Addr, err error) {
+	ctx = captureDNSContext(ctx)
 	ch := make(chan []netip.Addr, 1)
 	go func() {
 		defer close(ch)
@@ -152,15 +154,29 @@ func (r *Resolver) ResolveECH(ctx context.Context, host string) ([]byte, error) 
 	return nil, errors.New("no ECH config found in DNS records")
 }
 
+// A cache refresh may outlive the requesting client, but not the embedded
+// engine generation. Standalone resolver refresh semantics stay unchanged.
+func detachedDNSContext(ctx context.Context) context.Context {
+	if embeddedDNSContext(ctx) {
+		return context.WithoutCancel(ctx)
+	}
+	return context.Background()
+}
+
 // ExchangeContext a batch of dns request with context.Context, and it use cache
 func (r *Resolver) ExchangeContext(ctx context.Context, m *D.Msg) (msg *D.Msg, err error) {
+	ctx, done, err := bindDNSContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
 	if len(m.Question) == 0 {
 		return nil, errors.New("should have one question at least")
 	}
 	defer func() {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), resolver.DefaultDNSTimeout)
+				ctx, cancel := context.WithTimeout(detachedDNSContext(ctx), resolver.DefaultDNSTimeout)
 				defer cancel()
 				_, _ = r.exchangeWithoutCache(ctx, m) // ignore result, just for putMsgToCache
 			}()
@@ -189,7 +205,7 @@ func (r *Resolver) ExchangeContext(ctx context.Context, m *D.Msg) (msg *D.Msg, e
 func (r *Resolver) exchangeWithExpired(ctx context.Context, query, expired *D.Msg) (*D.Msg, error) {
 	refreshCh := make(chan result, 1)
 	go func() {
-		refreshCtx, cancel := context.WithTimeout(context.Background(), resolver.DefaultDNSTimeout)
+		refreshCtx, cancel := context.WithTimeout(detachedDNSContext(ctx), resolver.DefaultDNSTimeout)
 		defer cancel()
 		msg, err := r.exchangeWithoutCache(refreshCtx, query)
 		refreshCh <- result{Msg: msg, Error: err}
@@ -214,13 +230,25 @@ func (r *Resolver) exchangeWithExpired(ctx context.Context, query, expired *D.Ms
 
 // ExchangeWithoutCache a batch of dns request, and it do NOT GET from cache
 func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg) (msg *D.Msg, err error) {
+	ctx, done, err := bindDNSContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
 	q := m.Question[0]
 	key := cacheKey(m) // also keys singleflight: answers for different client subnets are not shared
 
 	retryNum := 0
 	retryMax := 3
 	fn := func() (result *D.Msg, err error) {
-		ctx, cancel := context.WithTimeout(context.Background(), resolver.DefaultDNSTimeout) // reset timeout in singleflight
+		// The singleflight worker and any retries are independently joined;
+		// a delayed invocation of fn still carries the original generation.
+		workCtx, done, err := bindDNSContext(detachedDNSContext(ctx))
+		if err != nil {
+			return &D.Msg{MsgHdr: D.MsgHdr{Opcode: retryMax}}, err
+		}
+		defer done()
+		ctx, cancel := context.WithTimeout(workCtx, resolver.DefaultDNSTimeout)
 		defer cancel()
 		cache := false
 
@@ -266,7 +294,7 @@ func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg) (msg *D.M
 			go func() { // start a retrying monitor in background
 				result := <-ch
 				ret, err, shared := result.Val, result.Err, result.Shared
-				if err != nil && !shared && ret.Opcode < retryMax { // retry
+				if err != nil && !shared && ret.Opcode < retryMax && (!embeddedDNSContext(ctx) || ctx.Err() == nil) { // retry
 					r.group.DoChan(key, fn)
 				}
 			}()
@@ -275,7 +303,7 @@ func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg) (msg *D.M
 	}
 
 	ret, err, shared := result.Val, result.Err, result.Shared
-	if err != nil && !shared && ret.Opcode < retryMax { // retry
+	if err != nil && !shared && ret.Opcode < retryMax && (!embeddedDNSContext(ctx) || ctx.Err() == nil) { // retry
 		r.group.DoChan(key, fn)
 	}
 
@@ -407,6 +435,12 @@ func (r *Resolver) lookupIP(ctx context.Context, host string, dnsType uint16) (i
 func (r *Resolver) asyncExchange(ctx context.Context, client []dnsClient, msg *D.Msg) <-chan *result {
 	ch := make(chan *result, 1)
 	go func() {
+		ctx, done, err := bindDNSContext(ctx)
+		if err != nil {
+			ch <- &result{Error: err}
+			return
+		}
+		defer done()
 		res, _, err := batchExchange(ctx, client, msg)
 		ch <- &result{Msg: res, Error: err}
 	}()

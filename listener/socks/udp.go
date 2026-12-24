@@ -2,7 +2,9 @@ package socks
 
 import (
 	"context"
+	"errors"
 	"net"
+	"sync"
 	"sync/atomic"
 
 	"github.com/metacubex/mihomo/adapter/inbound"
@@ -16,25 +18,86 @@ import (
 )
 
 type UDPListener struct {
+	mu         sync.Mutex
 	packetConn net.PacketConn
 	addr       string
-	closed     atomic.Bool
+	actualAddr string
+	closed     bool
+	readClosed *atomic.Bool
+	reopen     func(string) (net.PacketConn, error)
+	serve      func(net.PacketConn, *atomic.Bool)
 }
+
+// Only SDK listeners register here. The SDK serializes lifecycle calls;
+// the map also covers named SOCKS/mixed listeners without reconfiguring their
+// TCP endpoints or changing the UDP port (including a dynamically bound port).
+var embeddedUDPListeners sync.Map // *UDPListener -> struct{}
 
 // RawAddress implements C.Listener
-func (l *UDPListener) RawAddress() string {
-	return l.addr
-}
+func (l *UDPListener) RawAddress() string { return l.addr }
 
 // Address implements C.Listener
-func (l *UDPListener) Address() string {
-	return l.packetConn.LocalAddr().String()
+func (l *UDPListener) Address() string { return l.actualAddr }
+
+func (l *UDPListener) closeReadLocked() error {
+	if l.packetConn == nil {
+		return nil
+	}
+	l.readClosed.Store(true)
+	err := l.packetConn.Close()
+	l.packetConn = nil
+	return err
+}
+
+func (l *UDPListener) startReadLocked(pc net.PacketConn) {
+	l.packetConn = pc
+	l.readClosed = &atomic.Bool{}
+	l.serve(pc, l.readClosed)
 }
 
 // Close implements C.Listener
 func (l *UDPListener) Close() error {
-	l.closed.Store(true)
-	return l.packetConn.Close()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.closed = true
+	embeddedUDPListeners.Delete(l)
+	return l.closeReadLocked()
+}
+
+// PauseEmbeddedUDP closes old sockets before a new flow generation starts.
+// A completed old read may still be unwinding; its immutable socket state
+// and bound generation reject it. Kernel receive queues are discarded.
+func PauseEmbeddedUDP() {
+	embeddedUDPListeners.Range(func(key, _ any) bool {
+		l := key.(*UDPListener)
+		l.mu.Lock()
+		_ = l.closeReadLocked()
+		l.mu.Unlock()
+		return true
+	})
+}
+
+// ResumeEmbeddedUDP rebinds the exact endpoint of every retained listener.
+// Call after installing the next generation, before publishing ready state.
+// A failed bind is propagated to the SDK, which tears down the engine.
+func ResumeEmbeddedUDP() error {
+	var errs []error
+	embeddedUDPListeners.Range(func(key, _ any) bool {
+		l := key.(*UDPListener)
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if l.closed || l.packetConn != nil {
+			return true
+		}
+		pc, err := l.reopen(l.actualAddr)
+		if err != nil {
+			errs = append(errs, err)
+		} else {
+			l.startReadLocked(pc)
+		}
+		return true
+	})
+	return errors.Join(errs...)
 }
 
 func NewUDP(addr string, tunnel C.Tunnel, additions ...inbound.Addition) (*UDPListener, error) {
@@ -50,19 +113,21 @@ func NewUDPWithConfig(config LC.AuthServer, lc C.InboundListenConfig, tunnel C.T
 			inbound.WithSpecialRules(""),
 		}
 	}
-	l, err := lc.ListenPacket(context.Background(), "udp", config.Listen)
+	reopen := func(addr string) (net.PacketConn, error) {
+		pc, err := lc.ListenPacket(context.Background(), "udp", addr)
+		if err != nil {
+			return nil, err
+		}
+		if err := sockopt.UDPReuseaddr(pc); err != nil {
+			log.Warnln("Failed to Reuse UDP Address: %s", err)
+		}
+		return pc, nil
+	}
+	l, err := reopen(config.Listen)
 	if err != nil {
 		return nil, err
 	}
-
-	if err := sockopt.UDPReuseaddr(l); err != nil {
-		log.Warnln("Failed to Reuse UDP Address: %s", err)
-	}
-
-	sl := &UDPListener{
-		packetConn: l,
-		addr:       config.Listen,
-	}
+	sl := &UDPListener{addr: config.Listen, actualAddr: l.LocalAddr().String(), reopen: reopen}
 	store := config.AuthStore
 	if store == nil {
 		store = authStore.Nil
@@ -70,7 +135,7 @@ func NewUDPWithConfig(config LC.AuthServer, lc C.InboundListenConfig, tunnel C.T
 	// The same source checks as the TCP listener: the LAN allow/deny lists on the
 	// default listeners, and authentication through an open UDP ASSOCIATE,
 	// whose user the datagram is relayed as.
-	accept := func(remoteAddr net.Addr) (user string, ok bool) {
+	accept := func(l net.PacketConn, remoteAddr net.Addr) (user string, ok bool) {
 		applyDefault := isDefault || store == authStore.Default
 		allowed, skipAuth := inbound.EvaluateRemoteAddr(remoteAddr)
 		if applyDefault && !allowed {
@@ -82,45 +147,51 @@ func NewUDPWithConfig(config LC.AuthServer, lc C.InboundListenConfig, tunnel C.T
 		return lookupAssociation(store, l.LocalAddr(), remoteAddr)
 	}
 
-	conn := N.NewEnhancePacketConn(l)
-	go func() {
-		for {
-			// Bind before the blocking read, not after decoding/authentication.
-			// A paused old read must never acquire a newly installed SDK run.
-			bound := tunnel
-			if binder, ok := tunnel.(interface{ BindUDPIngress() C.Tunnel }); ok {
-				bound = binder.BindUDPIngress()
-			}
-			data, put, remoteAddr, err := conn.WaitReadFrom()
-			if err != nil {
-				if put != nil {
-					put()
+	sl.serve = func(l net.PacketConn, readClosed *atomic.Bool) {
+		conn := N.NewEnhancePacketConn(l)
+		go func() {
+			for {
+				// Bind before the blocking read, not after decoding/authentication.
+				// A paused old read must never acquire a newly installed SDK run.
+				bound := tunnel
+				if binder, ok := tunnel.(interface{ BindUDPIngress() C.Tunnel }); ok {
+					bound = binder.BindUDPIngress()
 				}
-				if sl.closed.Load() {
+				data, put, remoteAddr, err := conn.WaitReadFrom()
+				if err != nil {
+					if put != nil {
+						put()
+					}
+					if readClosed.Load() {
+						break
+					}
+					continue
+				}
+				if readClosed.Load() {
+					if put != nil {
+						put()
+					}
 					break
 				}
-				continue
-			}
-			if sl.closed.Load() {
-				if put != nil {
-					put()
+				user, ok := accept(l, remoteAddr)
+				if !ok {
+					if put != nil {
+						put()
+					}
+					continue
 				}
-				break
-			}
-			user, ok := accept(remoteAddr)
-			if !ok {
-				if put != nil {
-					put()
+				packetAdditions := additions
+				if user != "" {
+					packetAdditions = append(additions[:len(additions):len(additions)], inbound.WithInUser(user))
 				}
-				continue
+				handleSocksUDP(l, bound, data, put, remoteAddr, packetAdditions...)
 			}
-			packetAdditions := additions
-			if user != "" {
-				packetAdditions = append(additions[:len(additions):len(additions)], inbound.WithInUser(user))
-			}
-			handleSocksUDP(l, bound, data, put, remoteAddr, packetAdditions...)
-		}
-	}()
+		}()
+	}
+	sl.startReadLocked(l)
+	if embedded, ok := tunnel.(interface{ EmbeddedFlowActive() bool }); ok && embedded.EmbeddedFlowActive() {
+		embeddedUDPListeners.Store(sl, struct{}{})
+	}
 
 	return sl, nil
 }

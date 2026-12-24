@@ -2,6 +2,7 @@ package dns
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/netip"
 	"strings"
@@ -67,7 +68,10 @@ func (d *dhcpClient) ExchangeContext(ctx context.Context, m *D.Msg) (msg *D.Msg,
 }
 
 func (d *dhcpClient) ResetConnection() {
-	for _, client := range d.clients {
+	d.lock.Lock()
+	clients := append([]dnsClient(nil), d.clients...)
+	d.lock.Unlock()
+	for _, client := range clients {
 		client.ResetConnection()
 	}
 }
@@ -83,13 +87,18 @@ func (d *dhcpClient) resolve(ctx context.Context) ([]dnsClient, error) {
 
 		d.done = done
 		fetchAddr := d.ifaceAddr
+		scope := detachedDNSContext(ctx)
 
 		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), DHCPTimeout)
-			defer cancel()
-
+			ctx, doneWork, err := bindDNSContext(scope)
 			var res []dnsClient
-			dns, err := resolveDNSFromDHCP(ctx, d.ifaceName)
+			var dns []netip.Addr
+			if err == nil {
+				defer doneWork()
+				ctx, cancel := context.WithTimeout(ctx, DHCPTimeout)
+				defer cancel()
+				dns, err = resolveDNSFromDHCP(ctx, d.ifaceName)
+			}
 			// dns never empty if err is nil
 			if err == nil {
 				nameserver := make([]NameServer, 0, len(dns))
@@ -112,7 +121,7 @@ func (d *dhcpClient) resolve(ctx context.Context) ([]dnsClient, error) {
 			d.clients = res
 			d.err = err
 
-			if d.ifaceAddr != fetchAddr {
+			if d.ifaceAddr != fetchAddr || (embeddedDNSContext(scope) && errors.Is(err, context.Canceled)) {
 				// The interface address changed while this fetch was running,
 				// so the result belongs to the previous network: refetch on
 				// the next interface check.

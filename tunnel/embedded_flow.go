@@ -17,17 +17,19 @@ import (
 var embeddedFlows atomic.Pointer[embeddedFlowRun]
 
 type embeddedFlowRun struct {
-	udp     nat.Table
-	ctx     context.Context
-	cancel  context.CancelFunc
-	mu      sync.Mutex
-	pending map[net.Conn]int
-	workers sync.WaitGroup
+	udp        nat.Table
+	ctx        context.Context
+	cancel     context.CancelFunc
+	mu         sync.Mutex
+	pending    map[net.Conn]int
+	dnsSockets map[*embeddedDNSSocket]struct{}
+	workers    sync.WaitGroup
 }
 
 func BeginEmbeddedFlows() {
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &embeddedFlowRun{ctx: ctx, cancel: cancel, pending: make(map[net.Conn]int)}
+	r := &embeddedFlowRun{cancel: cancel, pending: make(map[net.Conn]int)}
+	r.ctx = context.WithValue(ctx, dnsRunKey{}, r)
 	if old := embeddedFlows.Swap(r); old != nil {
 		old.stop()
 	}
@@ -63,8 +65,16 @@ func (r *embeddedFlowRun) stop() {
 		pending = append(pending, c)
 	}
 	clear(r.pending)
+	dnsSockets := make([]*embeddedDNSSocket, 0, len(r.dnsSockets))
+	for c := range r.dnsSockets {
+		dnsSockets = append(dnsSockets, c)
+	}
+	clear(r.dnsSockets)
 	r.mu.Unlock()
 	for _, c := range pending {
+		_ = c.Close()
+	}
+	for _, c := range dnsSockets {
 		_ = c.Close()
 	}
 }
@@ -163,6 +173,8 @@ func (t boundTCPIngress) HandleTCPConn(c net.Conn, m *C.Metadata) {
 	handleTCPConnForRun(icontext.NewConnContext(c, m), t.run)
 }
 
+func (t tunnel) EmbeddedFlowActive() bool { return embeddedFlows.Load() != nil }
+
 // BindUDPIngress captures a receive generation before a blocking socket read.
 // It does not retain a worker across the read: a listener with no datagrams
 // must not delay shutdown. A read spanning the boundary can be dropped, but
@@ -198,7 +210,7 @@ func bindEmbeddedWork(r *embeddedFlowRun, ctx context.Context, c net.Conn, close
 	if closed() || ctx.Err() != nil || Status() != Running || !r.register(c) {
 		return ctx, nil, false
 	}
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := context.WithCancel(context.WithValue(ctx, dnsRunKey{}, r))
 	stop := context.AfterFunc(r.context(), cancel)
 	return ctx, func() {
 		stop()
