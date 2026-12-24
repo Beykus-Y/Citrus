@@ -992,7 +992,8 @@ proxies: # socks5
     reality-opts:
       public-key: xxx
       short-id: xxx # optional
-      # support-x25519mlkem768: true # 默认开启 (Xray v26.9.8+ 服务端要求), 仅旧版服务端需设为 false; 无 X25519MLKEM768 的 client-fingerprint 会自动注入
+      # support-x25519mlkem768: true # 默认开启 (Xray v26.9.8+ 服务端要求), 仅 v25.5.16 之前的旧版服务端需设为 false; 无 X25519MLKEM768 的 client-fingerprint 会改用 chrome 并写入警告日志
+      # mlkem-client-fingerprint: firefox # optional, the fingerprint of a hello with X25519MLKEM768, in place of client-fingerprint (which stays for support-x25519mlkem768: false); must have X25519MLKEM768 itself: chrome, firefox, safari, ios, edge, ...
       # client-version: 26.11.9 # optional, 上报给服务端的 Xray 版本 (minClientVer/maxClientVer), 默认 26.11.9
       # mldsa65-verify: xxx # optional, Xray 的 mldsa65Verify (分享链接 pqv), base64url 编码的 ML-DSA-65 公钥
     client-fingerprint: chrome # REALITY without it sends chrome too; "none" is an error
@@ -1021,7 +1022,7 @@ proxies: # socks5
     reality-opts:
       public-key: CrrQSjAG_YkHLwvM2M-7XkKJilgL5upBKCp0od0tLhE
       short-id: 10f897e26c4b9478
-      # support-x25519mlkem768: true # 默认开启, 仅旧版服务端需设为 false
+      # support-x25519mlkem768: true # 默认开启, 仅 v25.5.16 之前的旧版服务端需设为 false
 
   - name: "vless-ws"
     type: vless
