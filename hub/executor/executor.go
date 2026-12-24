@@ -100,6 +100,7 @@ func ApplyConfig(cfg *config.Config, force bool) {
 
 	updateExperimental(cfg.Experimental)
 	updateMetrics(cfg.Metrics)
+	updateFailedConnections(cfg.Failed)
 	updateEgressGuard(cfg.EgressGuard)
 	updateUsers(cfg.Users)
 	updateProxies(cfg.Proxies, cfg.Providers)
@@ -281,6 +282,13 @@ func updateMetrics(c *config.Metrics) {
 		c = &config.Metrics{}
 	}
 	metrics.SetOptions(metrics.Options{Enable: c.Enable, PerUser: c.PerUser, HealthWithoutAuth: c.HealthWithoutAuth})
+}
+
+func updateFailedConnections(c *config.FailedConnections) {
+	if c == nil {
+		c = &config.FailedConnections{}
+	}
+	statistic.SetFailedHistory(c.Size, c.MaxAge)
 }
 
 func updateEgressGuard(o *egress.Options) {

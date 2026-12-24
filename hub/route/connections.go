@@ -24,6 +24,8 @@ func connectionRouter() http.Handler {
 	r := chi.NewRouter()
 	r.Get("/", getConnections)
 	r.Delete("/", closeAllConnections)
+	r.Get("/failed", getFailedConnections)
+	r.Delete("/failed", clearFailedConnections)
 	r.Delete("/{id}", closeConnection)
 	return r
 }
@@ -100,5 +102,36 @@ func closeAllConnections(w http.ResponseWriter, r *http.Request) {
 		}
 		return true
 	})
+	render.NoContent(w, r)
+}
+
+// getFailedConnections serves GET /connections/failed: the connections whose
+// outbound could not be dialed (`failed-connections`), oldest first. `limit`
+// keeps the newest ones.
+func getFailedConnections(w http.ResponseWriter, r *http.Request) {
+	history := statistic.Failed()
+	if history == nil {
+		render.Status(r, http.StatusNotFound)
+		render.JSON(w, r, newError("the history is off, set failed-connections.enable"))
+		return
+	}
+	limit := 0
+	if s := r.URL.Query().Get("limit"); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 1 {
+			render.Status(r, http.StatusBadRequest)
+			render.JSON(w, r, newError("limit must be a positive number"))
+			return
+		}
+		limit = n
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	render.JSON(w, r, history.Snapshot(limit))
+}
+
+func clearFailedConnections(w http.ResponseWriter, r *http.Request) {
+	if history := statistic.Failed(); history != nil {
+		history.Clear()
+	}
 	render.NoContent(w, r)
 }

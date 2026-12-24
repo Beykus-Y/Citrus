@@ -187,6 +187,14 @@ external-controller-routing-mark: 0
 #   enable: true
 #   per-user: false
 
+# History of failed connections: GET /connections/failed lists the connections and UDP sessions whose outbound could not
+# be dialed, with the destination, the proxy, the rule and the error. DELETE clears it. Off by default. It is kept in
+# memory only. An entry holds the destination and the inbound, but no client address, user or process.
+# failed-connections:
+#   enable: true
+#   size: 200     # 1-1000, the oldest go first
+#   max-age: 600  # seconds, 1-86400
+
 # 健康检查 GET /healthz（隧道运行中）与 GET /readyz（配置已应用且所有 listeners 已启动），
 # 返回 200 "ok" 或 503。默认需要 secret；true 时这两个路径无需认证（仅返回状态）。
 # Health probes: GET /healthz (the tunnel is running) and GET /readyz (the
