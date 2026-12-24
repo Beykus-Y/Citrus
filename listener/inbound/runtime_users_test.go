@@ -122,6 +122,9 @@ type runtimeUsersProto struct {
 
 var runtimeUsersIPSK = newSSKey(16)
 
+// moreRuntimeUsersProtos are the protocols of other test files.
+var moreRuntimeUsersProtos []func() []runtimeUsersProto
+
 func runtimeUsersProtos() []runtimeUsersProto {
 	uuidUser := func(name string) C.InboundUser {
 		return C.InboundUser{Name: name, Secret: utils.NewUUIDV4().String()}
@@ -143,7 +146,7 @@ func runtimeUsersProtos() []runtimeUsersProto {
 		}
 		return m
 	}
-	return []runtimeUsersProto{
+	protos := []runtimeUsersProto{
 		{
 			name:    "vless",
 			newUser: uuidUser,
@@ -287,6 +290,10 @@ func runtimeUsersProtos() []runtimeUsersProto {
 			},
 		},
 	}
+	for _, more := range moreRuntimeUsersProtos {
+		protos = append(protos, more()...)
+	}
+	return protos
 }
 
 // setupRuntimeTunnel routes everything DIRECT, through a DIRECT without the
@@ -458,7 +465,9 @@ func TestInboundRuntimeUsersConcurrent(t *testing.T) {
 	echo := startEchoServer(t)
 	for _, p := range runtimeUsersProtos() {
 		p := p
-		if p.name != "vless" && p.name != "trojan" && p.name != "shadowsocks" && p.name != "socks" {
+		switch p.name {
+		case "vless", "trojan", "shadowsocks", "socks", "naive-h2", "sudoku":
+		default:
 			continue
 		}
 		t.Run(p.name, func(t *testing.T) {

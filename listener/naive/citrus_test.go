@@ -52,7 +52,7 @@ func TestNaiveProbeSeesTheSite(t *testing.T) {
 		t.Run(variant, func(t *testing.T) {
 			site, err := sitePage(page)
 			require.NoError(t, err)
-			l := &Listener{config: testConfig(), site: site}
+			l := &Listener{config: testConfig(), users: testUsers(), site: site}
 			missing := serve(l, httptest.NewRequest(http.MethodGet, "/missing", nil))
 			require.Equal(t, http.StatusNotFound, missing.Code)
 			for name, change := range probes {
@@ -107,7 +107,7 @@ func TestNaiveAuthEvents(t *testing.T) {
 	authevent.SetHandler(func(e authevent.Event) { events <- e })
 	t.Cleanup(func() { authevent.SetHandler(nil) })
 
-	l := &Listener{config: testConfig(), handler: nil}
+	l := &Listener{config: testConfig(), users: testUsers(), handler: nil}
 	local := &net.TCPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 8443}
 	request := func(method string, change func(*http.Request)) {
 		req := httptest.NewRequest(method, "target.example:443", nil)

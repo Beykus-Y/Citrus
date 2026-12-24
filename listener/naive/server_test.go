@@ -15,6 +15,7 @@ import (
 	"github.com/metacubex/mihomo/component/ca"
 	C "github.com/metacubex/mihomo/constant"
 	LC "github.com/metacubex/mihomo/listener/config"
+	"github.com/metacubex/mihomo/listener/inbounduser"
 	"github.com/metacubex/mihomo/listener/sing"
 
 	"github.com/metacubex/http"
@@ -87,6 +88,11 @@ func startPipe(t *testing.T, cfg LC.NaiveServer, tunnel C.Tunnel) (*Listener, ne
 	return l, client
 }
 
+func testUsers() *inbounduser.Set[string] {
+	users, _ := inbounduser.New(userKey, inbounduser.FromMap(testConfig().Users))
+	return users
+}
+
 func TestNaiveInvalidConfig(t *testing.T) {
 	for name, change := range map[string]func(*LC.NaiveServer){
 		"no users":            func(c *LC.NaiveServer) { c.Users = nil },
@@ -140,7 +146,7 @@ func basicAuth(credentials string) string {
 }
 
 func TestNaiveConnectHeaders(t *testing.T) {
-	l := &Listener{config: testConfig()}
+	l := &Listener{config: testConfig(), users: testUsers()}
 	auth := basicAuth("alice:pass:word")
 	for _, tc := range []struct {
 		name   string
@@ -213,7 +219,7 @@ func TestNaiveConnectStream(t *testing.T) {
 	req.Header.Set("Padding-Type-Request", "0, 1")
 	w := httptest.NewRecorder()
 	var stream net.Conn
-	l := &Listener{config: testConfig(), handler: &sing.ListenerHandler{}}
+	l := &Listener{config: testConfig(), users: testUsers(), handler: &sing.ListenerHandler{}}
 	l.handler.Tunnel = testTunnel{handle: func(c net.Conn, m *C.Metadata) {
 		stream = c
 		require.True(t, w.Flushed)

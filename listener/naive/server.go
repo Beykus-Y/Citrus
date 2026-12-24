@@ -17,6 +17,7 @@ import (
 	"github.com/metacubex/mihomo/component/ech"
 	C "github.com/metacubex/mihomo/constant"
 	LC "github.com/metacubex/mihomo/listener/config"
+	"github.com/metacubex/mihomo/listener/inbounduser"
 	"github.com/metacubex/mihomo/listener/sing"
 	"github.com/metacubex/mihomo/log"
 	"github.com/metacubex/mihomo/ntp"
@@ -48,7 +49,8 @@ type Listener struct {
 	mu       sync.Mutex
 	hijacked map[net.Conn]struct{}
 
-	site http.Handler // Citrus: what is not a user's tunnel gets (citrus.go)
+	site  http.Handler             // Citrus: what is not a user's tunnel gets (citrus.go)
+	users *inbounduser.Set[string] // Citrus: replaced at runtime (users.go)
 }
 
 func New(config LC.NaiveServer, lc C.InboundListenConfig, tunnel C.Tunnel, additions ...inbound.Addition) (sl *Listener, err error) {
@@ -62,10 +64,9 @@ func New(config LC.NaiveServer, lc C.InboundListenConfig, tunnel C.Tunnel, addit
 	if len(config.Users) == 0 {
 		return nil, errors.New("naive: at least one user is required")
 	}
-	for name := range config.Users {
-		if name == "" || strings.Contains(name, ":") {
-			return nil, errors.New("naive: username must be nonempty and cannot contain a colon")
-		}
+	users, err := inbounduser.New(userKey, inbounduser.FromMap(config.Users))
+	if err != nil {
+		return nil, err
 	}
 
 	tlsConfig := &tls.Config{
@@ -139,6 +140,7 @@ func New(config LC.NaiveServer, lc C.InboundListenConfig, tunnel C.Tunnel, addit
 		handler:  handler,
 		hijacked: make(map[net.Conn]struct{}),
 		site:     site,
+		users:    users,
 	}
 
 	if len(config.Network) == 0 {

@@ -19,6 +19,11 @@ type streamConn struct {
 	controller *http.ResponseController
 	writeMu    sync.Mutex
 	closed     atomic.Bool
+
+	// Citrus: ended is set before ServeHTTP returns, after which the
+	// controller must not be used (streamAborter).
+	endMu sync.Mutex
+	ended bool
 }
 
 func (c *streamConn) Write(p []byte) (int, error) {
@@ -49,6 +54,9 @@ func (c *streamConn) closeWrapper() {
 		c.writeMu.Lock()
 	}
 	c.writeMu.Unlock()
+	c.endMu.Lock()
+	c.ended = true
+	c.endMu.Unlock()
 }
 
 func (c *streamConn) SetReadDeadline(t time.Time) error {
