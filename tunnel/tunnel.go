@@ -569,7 +569,8 @@ func handleUDPConn(packet C.PacketAdapter) {
 			})
 			if err != nil {
 				admission.Release()
-				if failed != nil {
+				// a session the limit closed while it was dialed did not fail
+				if failed != nil && session.context().Err() == nil {
 					failed.Add(metadata, rule, proxy, err, dialStart)
 				}
 				return nil, nil, err

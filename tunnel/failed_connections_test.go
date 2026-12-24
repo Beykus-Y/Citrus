@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -84,4 +85,62 @@ func TestFailedConnectionsAreRecorded(t *testing.T) {
 	fc = history.Snapshot(1).Connections[0]
 	assert.Equal(t, C.UDP, fc.Metadata.NetWork)
 	assert.Equal(t, "no udp today", fc.Error)
+}
+
+// packetFrom is a droppedPacket of its own local socket, and so of its own session.
+type packetFrom struct {
+	droppedPacket
+	src netip.AddrPort
+}
+
+func (p packetFrom) LocalAddr() net.Addr { return net.UDPAddrFromAddrPort(p.src) }
+
+// slowOutbound dials its first UDP session until the dial is given up and
+// fails the others at once.
+type slowOutbound struct {
+	*outbound.Base
+	dials   atomic.Int32
+	dialing chan struct{}
+}
+
+func (o *slowOutbound) ListenPacketContext(ctx context.Context, _ *C.Metadata) (C.PacketConn, error) {
+	if o.dials.Add(1) == 1 {
+		close(o.dialing)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return nil, errors.New("no udp today")
+}
+
+// A TUN session that the session limit closes while it is dialed did not fail.
+func TestFailedConnectionsLeaveOutLimitedSessions(t *testing.T) {
+	setupDirectTunnel(t)
+	t.Cleanup(tunnel.OverrideTUNUDPSessionLimit(1))
+	slow := &slowOutbound{Base: outbound.NewBase(outbound.BaseOption{Name: "slow", Type: C.Socks5, UDP: true}), dialing: make(chan struct{})}
+	tunnel.UpdateProxies(map[string]C.Proxy{"slow": adapter.NewProxy(slow)}, nil)
+	tunnel.UpdateRules([]C.Rule{RC.NewMatch("slow")}, nil, nil)
+	statistic.SetFailedHistory(10, time.Minute)
+	t.Cleanup(func() { statistic.SetFailedHistory(0, 0) })
+	history := statistic.Failed()
+	send := func(port uint16) {
+		src := netip.AddrPortFrom(netip.MustParseAddr("192.168.1.30"), port)
+		tunnel.Tunnel.HandleUDPPacket(packetFrom{droppedPacket{[]byte("x")}, src}, &C.Metadata{
+			NetWork: C.UDP, Type: C.TUN, DstIP: netip.MustParseAddr("192.0.2.1"), DstPort: 53,
+			SrcIP: src.Addr(), SrcPort: port,
+		})
+	}
+	send(43001)
+	select {
+	case <-slow.dialing:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first session is not dialed")
+	}
+	send(43002) // takes the only slot once the first dial has returned
+
+	require.Eventually(t, func() bool { return len(history.Snapshot(0).Connections) > 0 }, 10*time.Second, 10*time.Millisecond)
+	waitTUNUDPSessions(t, 0)
+	assert.Greater(t, slow.dials.Load(), int32(1), "the second session was dialed too")
+	for _, fc := range history.Snapshot(0).Connections {
+		assert.Equal(t, "no udp today", fc.Error, "only the second session failed")
+	}
 }
