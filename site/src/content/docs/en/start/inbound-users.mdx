@@ -20,6 +20,8 @@ An update is atomic: a handshake sees either the old users or the new ones. A co
 | `trojan` | username | password | — |
 | `anytls` | user name | password | — |
 | `trusttunnel` | username | password | — |
+| `naive` | username | password | — |
+| `sudoku` (v2) | alias | the user's credential (`key` in the config) | — |
 | `tuic` (v5) | the user's UUID | password | — |
 | `shadowsocks` | name | user key (uPSK) | — |
 | `socks`, `http`, `mixed` | username | password | — |
@@ -29,6 +31,8 @@ Limits:
 - `shadowsocks`: multi-user mode only (`2022-blake3-aes-*` with `users` in the config). The keys are checked as in the config. A change of users restarts the UDP sessions of all users (the client sees a new server session), which Shadowsocks 2022 clients handle.
 - `socks`, `http`, `mixed`: only with `users` of their own in the config. Without `users` the global `authentication` applies, and `users: []` turns authentication off, so there is nothing to change. An empty user list set through the API lets nobody in; it does not turn authentication off.
 - The global `authentication` is changed by a config reload. The same goes for the `socks`, `http` and `mixed` inbounds that use it, and for the `socks-port`, `port`, `mixed-port` listeners. The connections of a removed or re-keyed user are closed, and turning authentication on closes the connections let in without it. A reload that leaves a user's password alone keeps that user's connections.
+- `naive`: a username cannot contain a colon.
+- `sudoku`: version 2 only, with `users` in the config. Version 1 has one key for everyone and no users, so the API answers `409`. `secret` is the `Credential` that `citrus generate sudoku-v2-user` prints, not the client's private key. A user without an `alias` is listed under its UID in hex, as `IN-USER` sees it. The same credential under a new name counts as another user: its connections are closed.
 - `tuic`: names are stored as lower-case UUIDs, as `IN-USER` sees them.
 - `hysteria2`, `mieru`, `shadowquic` and the others cannot do this yet: their libraries swap the user table without synchronization or cannot change it at all. The API answers `409` for them.
 
