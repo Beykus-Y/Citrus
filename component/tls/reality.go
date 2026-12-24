@@ -36,6 +36,10 @@ const RealityMaxShortIDLen = 8
 // by default, servers can reject clients outside their minClientVer..maxClientVer range.
 const RealityDefaultClientVersion = "26.11.9"
 
+// RealityDefaultFingerprint is the client-fingerprint of a REALITY client that sets none, as in
+// Xray: REALITY can't do without uTLS. An explicit "none" stays an error.
+const RealityDefaultFingerprint = "chrome"
+
 type RealityConfig struct {
 	PublicKey     *ecdh.PublicKey
 	ShortID       [RealityMaxShortIDLen]byte

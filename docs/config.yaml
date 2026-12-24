@@ -231,6 +231,14 @@ external-controller-routing-mark: 0
 # checks keep their own timeouts. Shorter adapter-internal deadlines may fire first.
 # tcp-connect-timeout: 15000
 
+# What the client-fingerprint names without a version mean (default: modern):
+#   modern:        chrome (auto) = Chrome 155, firefox = Firefox 156 (160 sends the same hello), edge = Edge 157, ios = iOS 26
+#   compatibility: as in mihomo v1.19.34: chrome (auto) = Chrome 133, firefox = Firefox 148, edge = Edge 85, ios = iOS 14
+# Names with a version (chrome155, firefox148, ...), safari, android, 360, qq and randomized are the same under both.
+# restls has its own fingerprints and does not follow it. A reload applies it to new connections.
+# GET /configs/client-fingerprints lists what every name sends, for TLS and for REALITY.
+# client-fingerprint-policy: modern
+
 # 配置 WEB UI 目录，使用 http://{{external-controller}}/ui 访问
 external-ui: /path/to/ui/folder/
 # external-ui (with external-ui-name) must not be the home directory, the config
@@ -995,7 +1003,7 @@ proxies: # socks5
       # support-x25519mlkem768: true # 默认开启 (Xray v26.9.8+ 服务端要求), 仅旧版服务端需设为 false; 无 X25519MLKEM768 的 client-fingerprint 会自动注入
       # client-version: 26.11.9 # optional, 上报给服务端的 Xray 版本 (minClientVer/maxClientVer), 默认 26.11.9
       # mldsa65-verify: xxx # optional, Xray 的 mldsa65Verify (分享链接 pqv), base64url 编码的 ML-DSA-65 公钥
-    client-fingerprint: chrome # cannot be empty
+    client-fingerprint: chrome # REALITY without it sends chrome too; "none" is an error
 
   - name: "vless-reality-grpc"
     type: vless
