@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/metacubex/mihomo/transport/sudoku/tsudoku/sudoku"
@@ -222,16 +223,23 @@ func (c *Client) hello(maxPad int) (msg, c2s []byte, finish func(r io.Reader) (t
 }
 
 type user struct {
-	uid UID
+	User
 	pub *ecdh.PublicKey
 	ss  []byte // static-static secret, fixed per user
+}
+
+// User is who a verified session belongs to, with the credential it was
+// verified against (Citrus: the users may have been replaced since).
+type User struct {
+	UID        UID
+	Credential string
 }
 
 // Server accepts sessions for a set of users. It is safe for concurrent
 // use.
 type Server struct {
 	priv     *ecdh.PrivateKey
-	users    map[UID]*user
+	users    atomic.Pointer[map[UID]*user] // Citrus: replaced by SetUsers
 	up, down *sudoku.ASCII
 	rate     float64
 	seen     replayCache
@@ -243,38 +251,58 @@ func NewServer(privateKey string, credentials []string, paddingRate float64) (*S
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{priv: p, users: make(map[UID]*user), rate: paddingRate}
+	s := &Server{priv: p, rate: paddingRate}
 	s.up, s.down = asciiTables(p.PublicKey().Bytes())
-	for _, cred := range credentials {
-		uid, pub, err := parseCredential(cred)
-		if err != nil {
-			return nil, err
-		}
-		ss, err := p.ECDH(pub)
-		if err != nil {
-			return nil, err
-		}
-		s.users[uid] = &user{uid: uid, pub: pub, ss: ss}
+	if err := s.SetUsers(credentials); err != nil {
+		return nil, err
 	}
 	return s, nil
 }
 
+// SetUsers replaces the users whose hellos the server accepts from now on;
+// on error nothing changes. The sessions already accepted are the caller's
+// matter. Calls must not overlap.
+func (s *Server) SetUsers(credentials []string) error {
+	var old map[UID]*user
+	if m := s.users.Load(); m != nil {
+		old = *m
+	}
+	users := make(map[UID]*user, len(credentials))
+	for _, cred := range credentials {
+		uid, pub, err := parseCredential(cred)
+		if err != nil {
+			return err
+		}
+		if u := old[uid]; u != nil && u.Credential == cred {
+			users[uid] = u
+			continue
+		}
+		ss, err := s.priv.ECDH(pub)
+		if err != nil {
+			return err
+		}
+		users[uid] = &user{User: User{UID: uid, Credential: cred}, pub: pub, ss: ss}
+	}
+	s.users.Store(&users)
+	return nil
+}
+
 // Handshake reads and verifies a client hello and returns the session and
-// the user's UID. The server hello travels with the first Write, so the
+// its user. The server hello travels with the first Write, so the
 // server's first bytes on the wire are timed by its first data, not by the
 // handshake. Handshake itself never writes to conn: on error, callers
 // should treat conn as a probe.
-func (s *Server) Handshake(conn net.Conn) (*Conn, UID, error) {
+func (s *Server) Handshake(conn net.Conn) (*Conn, User, error) {
 	a, err := s.accept(conn, 255)
 	if err != nil {
-		return nil, UID{}, err
+		return nil, User{}, err
 	}
 	k := sudoku.Keys{Up: a.c2s, Down: a.s2c}
 	sc := newConn(conn, sudoku.NewPackedEncoder(k, sudoku.Down, a.layout, s.rate))
 	sc.out = a.reply
 	sc.dec = sudoku.NewPackedDecoder(k, sudoku.Up, a.layout)
 	sc.in = a.rest
-	return sc, a.uid, nil
+	return sc, a.user, nil
 }
 
 // accepted is a verified client hello and the server hello answering it.
@@ -283,7 +311,7 @@ type accepted struct {
 	c2s, s2c []byte // keys
 	export   []byte // key for the protocol a native UDP session carries
 	rest     []byte // bytes read past the client hello
-	uid      UID
+	user     User
 	layout   sudoku.Layout
 }
 
@@ -309,7 +337,7 @@ func (s *Server) accept(conn io.Reader, maxPad int) (*accepted, error) {
 	head := m[32:]
 	t.absorb(head)
 	xor(k, "head", head)
-	u := s.users[UID(head[:8])]
+	u := (*s.users.Load())[UID(head[:8])]
 	n := int(binary.BigEndian.Uint16(head[8:]))
 	if u == nil || n < 8 || n > maxBody {
 		return nil, errAuth
@@ -328,7 +356,7 @@ func (s *Server) accept(conn io.Reader, maxPad int) (*accepted, error) {
 	if d := time.Since(sent); d > maxSkew || d < -maxSkew || s.seen.replayed(m[:16]) {
 		return nil, errAuth
 	}
-	a := &accepted{c2s: t.key("c2s"), rest: r.rest(), uid: u.uid, layout: r.layout}
+	a := &accepted{c2s: t.key("c2s"), rest: r.rest(), user: u.User, layout: r.layout}
 
 	f, _ := ecdh.X25519().GenerateKey(rand.Reader)
 	ee, _ := f.ECDH(e) // e passed es, so it is not low order

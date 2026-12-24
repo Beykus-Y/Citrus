@@ -43,6 +43,8 @@ type InboundUserLister interface {
 //	vless                  Name = username, Secret = uuid, Flow = flow
 //	trojan                 Name = username, Secret = password
 //	anytls, trusttunnel    Name = user,     Secret = password
+//	naive                  Name = username, Secret = password
+//	sudoku (v2)            Name = alias,    Secret = credential (the config's key)
 //	tuic (v5)              Name = uuid,     Secret = password
 //	shadowsocks (2022 EIH) Name = name,     Secret = password (uPSK)
 //	socks, http, mixed     Name = username, Secret = password

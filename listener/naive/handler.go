@@ -9,25 +9,29 @@ import (
 	"github.com/metacubex/mihomo/adapter/inbound"
 	"github.com/metacubex/mihomo/common/httputils"
 	N "github.com/metacubex/mihomo/common/net"
+	"github.com/metacubex/mihomo/listener/inbounduser"
 	"github.com/metacubex/mihomo/transport/socks5"
 
 	"github.com/metacubex/http"
 )
 
-func (l *Listener) authenticate(r *http.Request) (string, bool) {
+func (l *Listener) authenticate(r *http.Request) (*inbounduser.Entry, bool) {
 	values := r.Header.Values("Proxy-Authorization")
 	if len(values) != 1 {
-		return "", false
+		return nil, false
 	}
 	// BasicAuth reads Authorization. Keep proxy credentials separate from
 	// the origin's Authorization header and authenticate each stream.
 	auth := http.Request{Header: http.Header{"Authorization": values}}
 	user, password, ok := auth.BasicAuth()
 	if !ok {
-		return "", false
+		return nil, false
 	}
-	expected, ok := l.config.Users[user]
-	return user, ok && subtle.ConstantTimeCompare([]byte(password), []byte(expected)) == 1
+	entry, ok := l.users.Lookup(user)
+	if !ok || subtle.ConstantTimeCompare([]byte(password), []byte(entry.Secret())) != 1 {
+		return nil, false
+	}
+	return entry, true
 }
 
 func (l *Listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -93,6 +97,12 @@ func (l *Listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer l.untrack(raw)
+		// Citrus: the tunnel ends when its user is removed or re-keyed.
+		release, ok := l.users.Bind(user, raw)
+		if !ok {
+			return
+		}
+		defer release()
 		// Write an unframed 200 and retain any buffered tunnel bytes.
 		_, _ = rw.WriteString("HTTP/1.1 200 OK\r\n")
 		if err := header.Write(rw); err != nil {
@@ -104,13 +114,22 @@ func (l *Listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		conn = N.WarpConnWithBioReader(raw, rw.Reader)
 	} else {
+		stream := &streamConn{ReadCloser: r.Body, writer: w, controller: rc}
+		httputils.SetAddrFromRequest(&stream.NetAddr, r)
+		// Citrus: as above. One connection may carry the tunnels of several
+		// users, so it is the stream that ends.
+		release, ok := l.users.Bind(user, streamAborter{stream})
+		if !ok {
+			clear(w.Header())
+			l.rejectConnect(w, r)
+			return
+		}
+		defer release()
+		defer stream.closeWrapper()
 		w.WriteHeader(http.StatusOK)
 		if err := rc.Flush(); err != nil {
 			return
 		}
-		stream := &streamConn{ReadCloser: r.Body, writer: w, controller: rc}
-		httputils.SetAddrFromRequest(&stream.NetAddr, r)
-		defer stream.closeWrapper()
 		conn = stream
 	}
 	if padded {
@@ -119,7 +138,7 @@ func (l *Listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Apply sniffing deadlines to the decoded tunnel. A native HTTP/2
 	// read timeout permanently closes the request body.
 	conn = N.NewDeadlineConn(conn)
-	l.handler.HandleSocket(target, conn, inbound.WithInUser(user))
+	l.handler.HandleSocket(target, conn, inbound.WithInUser(user.Name()))
 }
 
 func (l *Listener) track(conn net.Conn) bool {
