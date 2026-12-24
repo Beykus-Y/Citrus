@@ -1766,7 +1766,11 @@ proxies: # socks5
     key: "<client_key>" # v1：sudoku 生成的 ED25519 密钥对的私钥，或与服务端相同的 uuid；v2：用户私钥（mihomo generate sudoku-v2-user 的 PrivateKey）
     # server-key: "<server_public_key>" # 仅 v2：服务端公钥（mihomo generate sudoku-v2-keypair 的 PublicKey），填写即为 v2
     aead-method: chacha20-poly1305 # 仅 v1：chacha20-poly1305、aes-128-gcm、none（不建议；none 不提供 AEAD 保护）
-    # padding-rate: 0 # v1 与 v2 通用：填充率，0-1，默认 0。每次写入在 0 到该值之间随机取一个填充概率
+    # padding-rate: 0 # v1 与 v2 通用：填充率，0-1，默认 0（不填充）。双方可不同
+    #   v1：每个连接的每个方向在 0 到该值之间随机取一个填充概率（精确到 1%）；v2：填充量恒为数据量乘以该值
+    #   Citrus: v1 draws a padding probability in [0, padding-rate] per connection and direction, in whole
+    #   percents; v2 always pads by padding-rate x the data. The old padding-min / padding-max (percent) are
+    #   still read: without padding-rate, padding-max / 100 is the rate. An explicit padding-rate wins, 0 too
     # udp-mode: "on" # 仅 v2：on（默认，UDP 走原生 UDP/QUIC）、off（UDP 也走 TCP 会话）、force（TCP 与 UDP 都走原生 UDP/QUIC）
     # conns: 2 # 仅 v2：会话池大小，默认 2
     table-type: prefer_ascii # v1：prefer_ascii、prefer_entropy、up_ascii_down_entropy、up_entropy_down_ascii；v2：只能 prefer_ascii 或 prefer_entropy，整条会话统一
@@ -2893,7 +2897,11 @@ listeners:
     #   - key: "<user_credential>" # 用户凭据（mihomo generate sudoku-v2-user 的 Credential）
     #     alias: alice # 可选：用户名，用于日志和 IN-USER 规则；默认为 UID 的十六进制
     aead-method: chacha20-poly1305 # 仅 v1：chacha20-poly1305、aes-128-gcm、none（不建议；none 不提供 AEAD 保护）
-    # padding-rate: 0 # v1 与 v2 通用：填充率，0-1，默认 0。每次写入在 0 到该值之间随机取一个填充概率
+    # padding-rate: 0 # v1 与 v2 通用：填充率，0-1，默认 0（不填充）。双方可不同
+    #   v1：每个连接的每个方向在 0 到该值之间随机取一个填充概率（精确到 1%）；v2：填充量恒为数据量乘以该值
+    #   Citrus: v1 draws a padding probability in [0, padding-rate] per connection and direction, in whole
+    #   percents; v2 always pads by padding-rate x the data. The old padding-min / padding-max (percent) are
+    #   still read: without padding-rate, padding-max / 100 is the rate. An explicit padding-rate wins, 0 too
     # udp-mode: "on" # 仅 v2：on（默认，同端口提供原生 UDP）、off、force（只提供原生 UDP，不监听 TCP，仅供 udp-mode: force 的客户端；不能开启 httpmask，fallback 不起作用）
     table-type: prefer_ascii # v1：prefer_ascii、prefer_entropy、up_ascii_down_entropy、up_entropy_down_ascii；v2 不读此项
     # custom-table: xpxvvpvv # 仅 v1：自定义字节布局，必须包含2个x、2个p、4个v，可随意组合；只对 entropy 方向生效

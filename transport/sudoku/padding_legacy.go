@@ -15,14 +15,23 @@ const (
 )
 
 // ResolvePaddingRate returns the padding-rate of a config that may set the
-// legacy padding-min and padding-max (percent, 0-100) instead. padding-rate
-// wins when it is set. Otherwise the pair resolves as it used to, defaults
-// included, and padding-max becomes the rate: a write now draws its padding
-// probability from [0, rate], so padding-min has no counterpart. legacy
+// legacy padding-min and padding-max (percent, 0-100) instead. nil stands for
+// a key the config does not have. padding-rate wins when it is set, to 0
+// (no padding) too; with none of the three there is no padding either.
+// Otherwise the pair resolves as it used to, defaults included, and
+// padding-max becomes the rate: padding-min has no counterpart. legacy
 // reports that the pair set the rate.
-func ResolvePaddingRate(rate float64, min, max *int) (_ float64, legacy bool, err error) {
-	if rate != 0 || min == nil && max == nil {
-		return rate, false, nil
+//
+// The versions of the protocol use the rate differently. Version 1 rounds it
+// to a percent and draws the padding probability of each direction of a
+// connection from [0, rate]. Version 2 pads at the rate itself: over any
+// long run the padding is rate x the data.
+func ResolvePaddingRate(rate *float64, min, max *int) (_ float64, legacy bool, err error) {
+	if rate != nil {
+		return *rate, false, nil
+	}
+	if min == nil && max == nil {
+		return 0, false, nil
 	}
 	pMin := DerefInt(min, legacyPaddingMin)
 	pMax := DerefInt(max, legacyPaddingMax)
