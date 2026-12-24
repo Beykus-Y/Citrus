@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/url"
 	"strings"
+	stdatomic "sync/atomic"
 	"time"
 
 	"github.com/metacubex/mihomo/common/atomic"
@@ -36,6 +37,8 @@ type Proxy struct {
 	alive   atomic.Bool
 	history *queue.Queue[C.DelayHistory]
 	extra   xsync.Map[string, *internalProxyState]
+
+	transfers stdatomic.Pointer[[]urlTransfer] // see SetTransferTest
 }
 
 // Adapter implements C.Proxy
@@ -164,9 +167,23 @@ func (p *Proxy) MarshalJSON() ([]byte, error) {
 // URLTest get the delay for the specified URL
 // implements C.Proxy
 func (p *Proxy) URLTest(ctx context.Context, url string, expectedStatus utils.IntRanges[uint16]) (t uint16, err error) {
+	return p.urlTest(ctx, 0, url, expectedStatus)
+}
+
+// URLTestTimeout is URLTest for a health check: timeout bounds the delay test
+// and, for a URL with a transfer test, the transfer each, and not the wait for
+// the transfers of other proxies.
+func (p *Proxy) URLTestTimeout(ctx context.Context, timeout time.Duration, url string, expectedStatus utils.IntRanges[uint16]) (t uint16, err error) {
+	return p.urlTest(ctx, timeout, url, expectedStatus)
+}
+
+func (p *Proxy) urlTest(ctx context.Context, timeout time.Duration, url string, expectedStatus utils.IntRanges[uint16]) (t uint16, err error) {
 	var satisfied bool
 
 	defer func() {
+		if err == errNoTransferSlot { // nothing learned about the proxy
+			return
+		}
 		alive := err == nil
 		record := C.DelayHistory{Time: time.Now()}
 		if alive {
@@ -199,6 +216,26 @@ func (p *Proxy) URLTest(ctx context.Context, url string, expectedStatus utils.In
 
 	}()
 
+	delayCtx := ctx
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		delayCtx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	t, satisfied, err = p.delayTest(delayCtx, url, expectedStatus)
+	if err == nil && satisfied {
+		if transfer := p.transferFor(url); transfer != nil {
+			if err = transfer.run(ctx, timeout, p, expectedStatus); err != nil {
+				t = 0
+			}
+		}
+	}
+	return
+}
+
+// delayTest measures the delay of url; satisfied is false for a status that is
+// not expected.
+func (p *Proxy) delayTest(ctx context.Context, url string, expectedStatus utils.IntRanges[uint16]) (t uint16, satisfied bool, err error) {
 	unifiedDelay := UnifiedDelay.Load()
 
 	addr, err := urlToMetadata(url)

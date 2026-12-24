@@ -72,6 +72,32 @@ Set-NetIPInterface -InterfaceAlias "Wi-Fi" -Forwarding Disabled -WeakHostSend Di
 
 Sharing that connection through Mobile Hotspot or ICS stops working until the flags are turned on again.
 
+## Transfer check
+
+The usual health check passes as soon as the response headers arrive. Some networks let a connection open and then stop its data after the first tens of kilobytes, so a group keeps choosing a proxy that does not work. With `min-bytes` the check also downloads:
+
+```yaml
+proxy-groups:
+  - name: auto
+    type: url-test
+    use: [main]
+    url: https://files.example.com/64k.bin
+    interval: 300
+    min-bytes: 65536
+```
+
+| Option | What it sets |
+| --- | --- |
+| `min-bytes` | How much of the body has to arrive, 1–1048576. Without it the health check is the usual one. |
+| `stall` | The longest pause between reads in milliseconds, from 100 to `timeout`. By default 3000, or `timeout` if that is less. |
+| `timeout` | The limit of the usual test and of the download each, 5000 ms by default. |
+
+The options work in any group and in `health-check` of a proxy provider. `url` must be an https address of a file of at least `min-bytes`; the usual `generate_204` addresses have no body.
+
+The usual test runs first and gives the delay, and only a proxy that passed it downloads. That costs traffic: every check takes about `min-bytes` through every live proxy. The core runs at most 4 such downloads at once, however many groups are checked, so a check of many proxies takes longer. Waiting for a turn does not count against `timeout`.
+
+The check belongs to the address. Groups with the same `url` share it, with the largest `min-bytes`, and a delay test of that address through the controller downloads too. For a one-time check of one proxy there is the [transfer test](/Citrus/en/start/desync/#transfer-test).
+
 ## Rules at runtime
 
 Rules can be swapped without reloading the config, for example when a panel moves a user into [grace access](/Citrus/en/start/grace-access/). `PUT /rules` with the body `{"rules": ["DOMAIN,a.com,DIRECT", "MATCH,PROXY"]}` replaces the top level rules. The lines are written as in `rules:` and parsed by the same code: a target is a proxy or a group, and `RULE-SET`, `SUB-RULE` and logic rules work. Proxies of `proxy-providers` cannot be targets, as in the config, so use a group. `sub-rules` and `rule-providers` stay as they are.

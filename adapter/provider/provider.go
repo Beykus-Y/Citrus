@@ -110,6 +110,11 @@ func (bp *baseProvider) RegisterHealthCheckTask(url string, expectedStatus utils
 	bp.healthCheck.registerHealthCheckTask(url, expectedStatus, filter, interval)
 }
 
+// RegisterTransferTest adds a transfer to the health checks of url.
+func (bp *baseProvider) RegisterTransferTest(url string, test adapter.TransferTest) {
+	bp.healthCheck.SetTransferTest(url, test)
+}
+
 func (bp *baseProvider) setProxies(proxies []C.Proxy) {
 	bp.mutex.Lock()
 	defer bp.mutex.Unlock()
