@@ -190,7 +190,7 @@ func TestParseDesyncFakeDecoy(t *testing.T) {
 		} `json:"desync"`
 	}
 	require.NoError(t, json.Unmarshal(raw, &v))
-	assert.JSONEq(t, `{"ttl":5,"auto-ttl":{"delta":1,"min":3,"max":20},"prefix":-1,"timeout":3000,
+	assert.JSONEq(t, `{"ttl":5,"auto-ttl":{"delta":1,"min":3,"max":20},"prefix":-1,"timeout":3000,"hold":20,
 		"sni":["www.example.com","cdn-##.example.net"],"randomize":true,"from-original":true,"offset":2,"last-ttl":null}`, string(v.Desync.TCP.Fake))
 }
 

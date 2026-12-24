@@ -62,6 +62,11 @@ func TestDesyncMethodOptionValidation(t *testing.T) {
 		"fake from-original":    {TLSRec: "1+s", Fake: &DesyncFakeOption{TTL: 4, FromOriginal: true}},
 		"fake offset negative":  {TLSRec: "1+s", Fake: &DesyncFakeOption{TTL: 4, Offset: -1}},
 		"fake offset large":     {TLSRec: "1+s", Fake: &DesyncFakeOption{TTL: 4, Offset: 1 << 16}},
+		"fake hold negative":    {TLSRec: "1+s", Fake: &DesyncFakeOption{TTL: 4, Hold: -1}},
+		"fake hold long":        {TLSRec: "1+s", Fake: &DesyncFakeOption{TTL: 4, Hold: 3000}},
+		"record-version text":   {RecordVersion: "1.3"},
+		"record-version small":  {RecordVersion: "0x0300"},
+		"record-version large":  {RecordVersion: "0x0305"},
 		"fake split acked":      {Split: "2", SplitWait: "acked", Fake: &DesyncFakeOption{TTL: 4}},
 		"udp template":          {UDP: &DesyncUDPOption{TTL: 4, Template: "dns"}},
 		"udp sni without quic":  {UDP: &DesyncUDPOption{TTL: 4, SNI: "www.example.com"}},
@@ -450,6 +455,27 @@ func TestDesyncMarshalJSONMethods(t *testing.T) {
 	assert.JSONEq(t, `null`, string(v.Desync.TCP["random"]))
 }
 
+// The version is enough of a method on its own, and reads the same from a
+// quoted and a plain YAML value (0x0304 is the number 772 there).
+func TestDesyncRecordVersion(t *testing.T) {
+	for _, version := range []string{"0x0304", "772"} {
+		d := newTestDesync(t, DesyncOption{RecordVersion: version})
+		assert.Equal(t, uint16(desync.VersionTLS13Record), d.tcp.RecordVersion)
+		raw, err := d.MarshalJSON()
+		require.NoError(t, err)
+		assert.Contains(t, string(raw), `"record-version":"0x0304"`)
+	}
+}
+
+func TestDesyncFakeHold(t *testing.T) {
+	requireFake(t)
+	d := newTestDesync(t, DesyncOption{TLSRec: "1+s", Fake: &DesyncFakeOption{TTL: 4, Hold: 35}})
+	assert.Equal(t, 35*time.Millisecond, d.tcp.Fake.Hold)
+	raw, err := d.MarshalJSON()
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"hold":35`)
+}
+
 func TestDesyncMarshalJSONFake(t *testing.T) {
 	requireFake(t)
 	d := newTestDesync(t, DesyncOption{
@@ -469,7 +495,7 @@ func TestDesyncMarshalJSONFake(t *testing.T) {
 		} `json:"desync"`
 	}
 	require.NoError(t, json.Unmarshal(raw, &v))
-	assert.JSONEq(t, `{"ttl":6,"auto-ttl":{"delta":2,"min":3,"max":20},"prefix":-2,"timeout":3000,
+	assert.JSONEq(t, `{"ttl":6,"auto-ttl":{"delta":2,"min":3,"max":20},"prefix":-2,"timeout":3000,"hold":20,
 		"sni":["www.example.com"],"randomize":true,"from-original":true,"offset":3,"last-ttl":null}`, string(v.Desync.TCP.Fake))
 }
 

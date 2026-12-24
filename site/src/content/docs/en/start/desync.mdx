@@ -46,6 +46,7 @@ rules:
 | `tlsrec` | Where to split the ClientHello into TLS records. `3` is byte 3 of the TLS input (counted from the first record header), `1+s` one byte after the start of the server name, `-2+s` two bytes before it. |
 | `split` | Where to split it into separate TCP writes, same notation. TCP segmentation stays up to the operating system. |
 | `split-delay` | Pause between the split writes, in milliseconds, 0–1000. Needs split positions. |
+| `record-version` | The version in the headers of the TLS records that carry the ClientHello, `"0x0301"` to `"0x0304"`; without the key it stays as the client sent it. TLS 1.3 servers must ignore this field, an old server or a middlebox may refuse an unusual value. |
 | `split-wait` | `sent` or `acked`: before each further split piece, wait until the kernel reports every earlier byte as transmitted, or as acknowledged by the server. The wait ends as soon as that is reported; it is never replaced by a timed pause. Needs split positions. |
 | `split-wait-timeout` | Bound of each wait in milliseconds, 0–60000 (default 2000). It also bounds the wait of `disorder`. A wait that times out closes the connection. |
 | `disorder` | The first split piece goes out with hop limit 1 and expires at the first router; TCP retransmits it after the server received the later pieces (ByeDPI `--disorder`). Needs split positions; cannot be combined with `split-wait: acked`. |
@@ -55,6 +56,7 @@ rules:
 | `fake` | Windows, Linux and Android. The first transmission of the ClientHello prefix carries a decoy with a short hop limit; the retransmission carries the original bytes. With split positions (or `disorder`, `oob`) the prefix end is one more cut, and the piece ending there is the fake; the first piece must stay an ordinary one then, or the write fails before anything is sent. `prefix` is counted after record splitting, negative from the end (`-1` by default); `timeout` bounds the native send in milliseconds (default 3000). Cannot be combined with `split-wait: acked`. |
 | `fake.ttl` | Hop limit of the decoy, 1–255. Required without `auto-ttl`; with it, the fallback where the path cannot be observed (0 or unset: such a connection fails). |
 | `fake.auto-ttl` | `{ delta, min, max }`: derive the hop limit from the TTL of the server's SYN-ACK, `hops - delta` clamped to `min`..`max` (defaults 1, 3, 20; `auto-ttl: {}` uses them). Observable only on Linux and Android over IPv6; see the table below. |
+| `fake.hold` | Linux and Android: how many milliseconds the decoy stays in place after the kernel reports it sent (default 20, below `timeout`). The packet may still wait in a queue of the device then, and would leave with the real ClientHello. The rest of the ClientHello waits for it, so each connection takes that much longer. |
 | `fake.sni` | List of server names for a decoy ClientHello, one drawn per connection; `*` becomes a random letter or digit, `?` a letter, `#` a digit. DNS names only, at most 64. |
 | `fake.randomize` | Fresh random, session ID and key share values in the decoy per connection. |
 | `fake.from-original` | Build the decoy from the connection's own ClientHello instead of the built-in template. Needs `sni` or `randomize`. |
@@ -67,7 +69,9 @@ rules:
 | `dns-fallback` | When `direct-nameserver` has no address for a name (an empty answer), ask the config's `nameserver` once more. It helps where the provider's DNS answers blocked names with nothing. A refusal, a server failure and a cancelled request are not retried; without `direct-nameserver` there is nobody else to ask. DIRECT still takes the answer of `direct-nameserver`. |
 | `interface-name`, `routing-mark`, `ip-version` | As for `direct`. |
 
-At least one of `tlsrec`, `split`, `random`, `fake` or `udp` is required. `tfo`, `mptcp` and `dialer-proxy` are refused: with TFO the ClientHello would leave with the SYN, before it could be split. A method the operating system does not implement is a config error that names the system and the reason, never a silent DIRECT.
+A position that can cut no ClientHello, such as `split: "-1"`, does nothing, and a warning in the log names it.
+
+At least one of `tlsrec`, `split`, `random`, `record-version`, `fake` or `udp` is required. `tfo`, `mptcp` and `dialer-proxy` are refused: with TFO the ClientHello would leave with the SYN, before it could be split. A method the operating system does not implement is a config error that names the system and the reason, never a silent DIRECT.
 
 The ClientHello that a VLESS, Trojan or AnyTLS proxy sends to its server is cut not by desync but by [`fragment-opts`](/Citrus/en/start/fragment/) on the proxy itself.
 
