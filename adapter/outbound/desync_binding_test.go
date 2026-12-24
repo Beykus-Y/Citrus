@@ -66,7 +66,7 @@ func bindingDiscovery(id uint32) []byte {
 
 func bindingSession(t *testing.T, p *desyncBindingPool, o desyncBindingOwner, f func(context.Context) (net.PacketConn, error)) *desyncBindingSession {
 	t.Helper()
-	c, e := p.newSession(o, f)
+	c, e := p.newSession(o, f, f)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -170,7 +170,7 @@ func TestDesyncBindingIsolatesSSRCSourceProcessAndInbound(t *testing.T) {
 	}
 }
 
-func TestDesyncBindingNonDiscoveryRemainsPrivateAndChecksDestination(t *testing.T) {
+func TestDesyncBindingNonDiscoveryRemainsPrivate(t *testing.T) {
 	_, o, f := bindingTestServer(t)
 	p := newDesyncBindingPool()
 	defer p.Close()
@@ -179,9 +179,6 @@ func TestDesyncBindingNonDiscoveryRemainsPrivateAndChecksDestination(t *testing.
 	bindingRoundtrip(t, b, o.target, []byte("no discovery B"))
 	if bindingNative(a) == bindingNative(b) {
 		t.Fatal("unidentified sessions were merged")
-	}
-	if _, err := a.WriteTo([]byte("x"), net.UDPAddrFromAddrPort(netip.MustParseAddrPort("127.0.0.1:1"))); err == nil {
-		t.Fatal("accepted a different destination")
 	}
 }
 
@@ -250,7 +247,7 @@ func TestDesyncBindingCloseExpiryAndNativeFailure(t *testing.T) {
 	if p.snapshot().QueuedBytes != 0 {
 		t.Fatal("payload buffers retained after Close")
 	}
-	if _, err := p.newSession(o, f); !errors.Is(err, net.ErrClosed) {
+	if _, err := p.newSession(o, f, f); !errors.Is(err, net.ErrClosed) {
 		t.Fatal(err)
 	}
 }
@@ -285,8 +282,10 @@ func TestDesyncBindingMemoryAndMemberBounds(t *testing.T) {
 		if i < 8 {
 			bindingRoundtrip(t, c, o.target, bindingDiscovery(8))
 		} else {
-			if _, err := c.WriteTo(bindingDiscovery(8), net.UDPAddrFromAddrPort(o.target)); !errors.Is(err, errDesyncBindingLimit) {
-				t.Fatal(err)
+			// one over the limit: a socket of its own
+			bindingRoundtrip(t, c, o.target, bindingDiscovery(8))
+			if bindingNative(c) == bindingNative(members[0]) {
+				t.Fatal("member limit exceeded")
 			}
 		}
 	}
@@ -466,15 +465,15 @@ func TestDesyncBindingNativeGroupLimit(t *testing.T) {
 		owner.uid = uint32(i)
 		c := bindingSession(t, p, owner, f)
 		_, err := c.WriteTo(bindingDiscovery(6), net.UDPAddrFromAddrPort(o.target))
-		if i < desyncBindingMaxGroups && err != nil {
-			t.Fatal(err)
-		}
-		if i == desyncBindingMaxGroups && !errors.Is(err, errDesyncBindingLimit) {
+		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	if p.snapshot().NativeSockets != desyncBindingMaxGroups {
-		t.Fatal(p.snapshot())
+	p.mu.Lock()
+	groups := len(p.groups)
+	p.mu.Unlock()
+	if s := p.snapshot(); groups != desyncBindingMaxGroups || s.OwnSockets != 1 || s.Fallbacks != 1 {
+		t.Fatalf("%d groups, %+v", groups, s)
 	}
 }
 
@@ -571,7 +570,7 @@ func TestDesyncBindingOptionAndCanceledListen(t *testing.T) {
 	if err := d.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.bindings.newSession(desyncBindingOwner{}, nil); !errors.Is(err, net.ErrClosed) {
+	if _, err := d.bindings.newSession(desyncBindingOwner{}, nil, nil); !errors.Is(err, net.ErrClosed) {
 		t.Fatal("Close of the outbound left the pool open")
 	}
 	plain := newTestDesync(t, DesyncOption{UDP: &DesyncUDPOption{TTL: 4}})

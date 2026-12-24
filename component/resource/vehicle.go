@@ -131,6 +131,9 @@ type HTTPVehicle struct {
 	sizeLimit int64
 	inRead    func(response *http.Response)
 	provider  P.ProxyProvider
+
+	name         string // of the provider, for the log
+	fallbackURLs []string
 }
 
 func (h *HTTPVehicle) Url() string {
@@ -158,12 +161,25 @@ func (h *HTTPVehicle) SetInRead(fn func(response *http.Response)) {
 }
 
 func (h *HTTPVehicle) Read(ctx context.Context, oldHash utils.HashType) (buf []byte, hash utils.HashType, err error) {
-	ctx, cancel := context.WithTimeout(ctx, h.timeout)
+	if h.HasFallback() {
+		return h.ReadAccepted(ctx, oldHash, func([]byte, utils.HashType) error { return nil })
+	}
+	buf, hash, resp, err := h.readURL(ctx, h.url, h.header, oldHash, h.timeout)
+	if resp != nil && h.inRead != nil {
+		h.inRead(resp)
+	}
+	return buf, hash, redactURLs(err)
+}
+
+// readURL downloads url. The response is returned, its body closed, whenever
+// there was one, for its headers. The ETag is kept per url, together with the
+// hash of the body it belongs to, so one address never gets the tag of another.
+func (h *HTTPVehicle) readURL(ctx context.Context, url string, header http.Header, oldHash utils.HashType, timeout time.Duration) (buf []byte, hash utils.HashType, resp *http.Response, err error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	header := h.header
 	setIfNoneMatch := false
 	if etag && oldHash.IsValid() {
-		etagWithHash := cachefile.Cache().GetETagWithHash(h.url)
+		etagWithHash := cachefile.Cache().GetETagWithHash(url)
 		if oldHash.Equal(etagWithHash.Hash) && etagWithHash.ETag != "" {
 			if header == nil {
 				header = http.Header{}
@@ -174,38 +190,31 @@ func (h *HTTPVehicle) Read(ctx context.Context, oldHash utils.HashType) (buf []b
 			setIfNoneMatch = true
 		}
 	}
-	resp, err := mihomoHttp.HttpRequest(ctx, h.url, http.MethodGet, header, nil, mihomoHttp.WithSpecialProxy(h.proxy))
+	resp, err = mihomoHttp.HttpRequest(ctx, url, http.MethodGet, header, nil, mihomoHttp.WithSpecialProxy(h.proxy))
 	if err != nil {
-		return
+		return nil, hash, nil, err
 	}
 	defer resp.Body.Close()
 
-	if h.inRead != nil {
-		h.inRead(resp)
-	}
-
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		if setIfNoneMatch && resp.StatusCode == http.StatusNotModified {
-			return nil, oldHash, nil
+			return nil, oldHash, resp, nil
 		}
-		err = errors.New(resp.Status)
-		return
+		return nil, hash, resp, errors.New(resp.Status)
 	}
 	buf, err = utils.ReadAllLimit(resp.Body, h.effectiveSizeLimit())
 	if err != nil {
-		buf = nil
-		err = fmt.Errorf("response %w", err)
-		return
+		return nil, hash, resp, fmt.Errorf("response %w", err)
 	}
 	hash = utils.MakeHash(buf)
 	if etag {
-		cachefile.Cache().SetETagWithHash(h.url, cachefile.EtagWithHash{
+		cachefile.Cache().SetETagWithHash(url, cachefile.EtagWithHash{
 			Hash: hash,
 			ETag: resp.Header.Get("ETag"),
 			Time: time.Now(),
 		})
 	}
-	return
+	return buf, hash, resp, nil
 }
 
 // effectiveSizeLimit maps the configured size-limit onto the cap used for a

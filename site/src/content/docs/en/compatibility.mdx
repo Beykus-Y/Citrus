@@ -121,6 +121,7 @@ The suite runs against Xray v26.11.9. Keys come from Xray itself (`xray x25519`,
 | Citrus client → Xray server: VLESS + Vision + REALITY with `mldsa65Seed` | chrome, firefox, safari, ios and edge fingerprints, and qq and android, which go out as chrome; a wrong `mldsa65-verify` must fail |
 | Xray client → Citrus server: `mldsa65-seed` and `require-x25519mlkem768` | chrome, firefox; a wrong `mldsa65Verify` must fail |
 | Citrus client → Xray server: XHTTP (REALITY, h2) | packet-up, stream-one, stream-up, a path with `?query`, `x-padding-bytes: "0-0"` |
+| REALITY matrix, Citrus client → Xray and Citrus servers | every generic and pinned fingerprint, `auto` and no fingerprint, over TCP (Vision), XHTTP and gRPC, with `support-x25519mlkem768` unset, true and false, under both values of `client-fingerprint-policy`; Xray clients → Citrus server over the same transports |
 | Xray client → Citrus server: XHTTP | packet-up with GET uplink and data in headers |
 | XHTTP over HTTP/3 (TLS, `alpn: [h3]`) in both directions | packet-up, stream-one, stream-up; Xray client also with GET uplink and data in headers |
 | ECH in both directions (Xray `echServerKeys`, Citrus `ech-key`) | the right and a wrong config; the wrong one must fail, which proves ECH was really used |

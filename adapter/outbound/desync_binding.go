@@ -15,10 +15,17 @@ package outbound
 // session can neither take the media back nor close the shared socket.
 //
 // Only TUN sessions of a known process to a public IPv4 peer on a port of
-// 1024 or more are pooled; a session whose first datagram is no discovery
-// request gets a socket of its own. Sessions, sockets, members and queued
-// bytes are bounded, a socket without sessions is closed after 90 s, and
-// Close of the outbound closes everything. The snapshot in GET /proxies holds
+// 1024 or more are pooled. A shared socket carries its association only. What
+// else a session sends goes through a socket of its own, which works as the
+// outbound's UDP does without the option: to any peer, never shared, closed
+// with the session. That is the socket of a session whose first datagram is
+// no discovery request, of datagrams to another peer (a session is one local
+// socket of the application, which may talk to several), and of a session
+// over the limits. A discovery request with another SSRC starts another
+// association: the session takes its socket along unless others use it.
+// Sessions, shared sockets, members and queued bytes are bounded, a shared
+// socket without sessions is closed after 90 s, and Close of the outbound
+// closes everything. The snapshot in GET /proxies holds
 // counters only: no address, process or SSRC.
 
 import (
@@ -33,6 +40,7 @@ import (
 	"sync"
 	"time"
 
+	N "github.com/metacubex/mihomo/common/net"
 	"github.com/metacubex/mihomo/component/dialer"
 	C "github.com/metacubex/mihomo/constant"
 
@@ -122,6 +130,7 @@ func (d *Desync) listenBound(ctx context.Context, metadata *C.Metadata, owner de
 	if owner.iface != "" {
 		opts = append(opts, dialer.WithInterface(owner.iface))
 	}
+	own := metadata.Clone()
 	pc, err := d.bindings.newSession(owner, func(ctx context.Context) (net.PacketConn, error) {
 		native, err := dialer.NewDialer(opts...).ListenPacket(ctx, "udp4", "", owner.target)
 		if err != nil {
@@ -135,6 +144,12 @@ func (d *Desync) listenBound(ctx context.Context, metadata *C.Metadata, owner de
 		// The loop detector learns the shared socket's own address, not the
 		// placeholder of a session that has not sent yet.
 		return d.loopBack.NewPacketConn(NewPacketConn(&desyncPacketConn{wrapped}, d)), nil
+	}, func(ctx context.Context) (net.PacketConn, error) {
+		pc, err := d.listenDesync(ctx, own)
+		if err != nil {
+			return nil, err
+		}
+		return d.loopBack.NewPacketConn(NewPacketConn(pc, d)), nil
 	})
 	if err != nil {
 		return nil, err
@@ -147,9 +162,8 @@ func (d *Desync) listenBound(ctx context.Context, metadata *C.Metadata, owner de
 }
 
 type desyncBindingKey struct {
-	owner   desyncBindingOwner
-	ssrc    uint32
-	private uint64 // non-discovery traffic never shares another association
+	owner desyncBindingOwner
+	ssrc  uint32
 }
 
 type desyncBindingStats struct {
@@ -162,7 +176,12 @@ type desyncBindingStats struct {
 	Handovers      uint64 `json:"handovers"`
 	Dropped        uint64 `json:"dropped"`
 	Errors         uint64 `json:"errors"`
-	QueuedBytes    int    `json:"queuedBytes"`
+	// OwnSockets are the open sockets of single sessions, counted in
+	// ActiveSockets too; Fallbacks are the sessions that a limit kept from
+	// sharing.
+	OwnSockets  int    `json:"ownSockets"`
+	Fallbacks   uint64 `json:"fallbacks"`
+	QueuedBytes int    `json:"queuedBytes"`
 }
 
 type desyncBindingPool struct {
@@ -172,6 +191,7 @@ type desyncBindingPool struct {
 	stats    desyncBindingStats
 	idle     time.Duration
 	closed   bool
+	closing  []net.PacketConn // closed by unlock, outside mu
 	done     chan struct{}
 	start    sync.Once
 	wg       sync.WaitGroup
@@ -193,10 +213,29 @@ type desyncBindingGroup struct {
 	err       error
 }
 
+// desyncOwnSocket is the socket of one session, for all that does not go
+// through a shared one.
+type desyncOwnSocket struct {
+	pc     net.PacketConn
+	ready  chan struct{}
+	cancel context.CancelFunc
+	closed bool
+	err    error
+}
+
+type desyncDatagram struct {
+	data []byte
+	put  func()
+	from net.Addr
+}
+
 type desyncBindingSession struct {
 	pool          *desyncBindingPool
 	owner         desyncBindingOwner
-	factory       func(context.Context) (net.PacketConn, error)
+	factory       func(context.Context) (net.PacketConn, error) // a shared socket
+	ownFactory    func(context.Context) (net.PacketConn, error) // a socket of the session
+	own           *desyncOwnSocket
+	received      chan desyncDatagram // from own, handed over without a queue
 	id            uint64
 	group         *desyncBindingGroup
 	queue         chan []byte
@@ -214,45 +253,70 @@ func newDesyncBindingPool() *desyncBindingPool {
 	return &desyncBindingPool{groups: make(map[desyncBindingKey]*desyncBindingGroup), sessions: make(map[*desyncBindingSession]struct{}), idle: desyncBindingIdle, done: make(chan struct{})}
 }
 
-func (p *desyncBindingPool) newSession(owner desyncBindingOwner, factory func(context.Context) (net.PacketConn, error)) (net.PacketConn, error) {
+func (p *desyncBindingPool) newSession(owner desyncBindingOwner, factory, ownFactory func(context.Context) (net.PacketConn, error)) (net.PacketConn, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
 		return nil, net.ErrClosed
 	}
 	if len(p.sessions) >= desyncBindingMaxSessions {
+		p.stats.Fallbacks++
 		return nil, errDesyncBindingLimit
 	}
 	p.stats.Sessions++
-	s := &desyncBindingSession{pool: p, owner: owner, factory: factory, id: p.stats.Sessions, queue: make(chan []byte, desyncBindingQueue), done: make(chan struct{}), changed: make(chan struct{}), writeChanged: make(chan struct{}), created: time.Now()}
+	s := &desyncBindingSession{pool: p, owner: owner, factory: factory, ownFactory: ownFactory, received: make(chan desyncDatagram), id: p.stats.Sessions, queue: make(chan []byte, desyncBindingQueue), done: make(chan struct{}), changed: make(chan struct{}), writeChanged: make(chan struct{}), created: time.Now()}
 	p.sessions[s] = struct{}{}
 	p.start.Do(func() { p.wg.Add(1); go p.janitor() })
 	return s, nil
 }
 
-func (s *desyncBindingSession) attach(first []byte) (*desyncBindingGroup, error) {
+// unlock releases mu and closes the sockets that were dropped under it.
+func (p *desyncBindingPool) unlock() {
+	closing := p.closing
+	p.closing = nil
+	p.mu.Unlock()
+	for _, pc := range closing {
+		_ = pc.Close()
+	}
+}
+
+// attach returns the shared socket for a datagram to the owner's peer, or nil
+// when the datagram goes through the session's own socket.
+func (s *desyncBindingSession) attach(data []byte) (*desyncBindingGroup, error) {
 	p := s.pool
+	ssrc, discovery := desyncDiscovery(data, 1)
+	key := desyncBindingKey{owner: s.owner, ssrc: ssrc}
 	p.mu.Lock()
 	if s.closed {
 		err := s.err
 		p.mu.Unlock()
 		return nil, err
 	}
-	if s.group != nil {
-		g := s.group
-		p.mu.Unlock()
-		return g, nil
-	}
-	key := desyncBindingKey{owner: s.owner}
-	if ssrc, ok := desyncDiscovery(first, 1); ok {
-		key.ssrc = ssrc
-	} else {
-		key.private = s.id
-	}
 	g, exists := p.groups[key]
-	if !exists && len(p.groups) >= desyncBindingMaxGroups || exists && len(g.members) >= desyncBindingMaxMembers {
+	if old := s.group; old != nil {
+		if !discovery || ssrc == old.key.ssrc {
+			p.mu.Unlock()
+			return old, nil
+		}
+		if len(old.members) == 1 && !exists {
+			// The only user of the socket keeps it, and its port, for the
+			// new association.
+			delete(p.groups, old.key)
+			old.key = key
+			p.groups[key] = old
+			p.mu.Unlock()
+			return old, nil
+		}
+		p.leaveLocked(s)
+	}
+	if !discovery || s.own != nil {
 		p.mu.Unlock()
-		return nil, errDesyncBindingLimit
+		return nil, nil
+	}
+	if !exists && len(p.groups) >= desyncBindingMaxGroups || exists && len(g.members) >= desyncBindingMaxMembers {
+		p.stats.Fallbacks++
+		p.mu.Unlock()
+		return nil, nil
 	}
 	var ctx context.Context
 	if !exists {
@@ -296,7 +360,7 @@ func (s *desyncBindingSession) attach(first []byte) (*desyncBindingGroup, error)
 		p.dropGroupLocked(g, err)
 	}
 	close(g.ready)
-	p.mu.Unlock()
+	p.unlock()
 	if err != nil {
 		if pc != nil {
 			_ = pc.Close()
@@ -307,8 +371,9 @@ func (s *desyncBindingSession) attach(first []byte) (*desyncBindingGroup, error)
 }
 
 func (s *desyncBindingSession) WriteTo(data []byte, addr net.Addr) (int, error) {
-	if desyncAddrPort(addr) != s.owner.target {
-		return 0, errors.New("desync UDP binding destination changed")
+	target := desyncAddrPort(addr)
+	if !target.IsValid() {
+		return 0, errors.New("desync UDP binding: invalid destination")
 	}
 	p := s.pool
 	p.mu.Lock()
@@ -317,10 +382,27 @@ func (s *desyncBindingSession) WriteTo(data []byte, addr net.Addr) (int, error) 
 	if err != nil {
 		return 0, err
 	}
-	g, err := s.attach(data)
-	if err != nil {
-		return 0, err
+	for target == s.owner.target {
+		g, err := s.attach(data)
+		if err != nil {
+			return 0, err
+		}
+		if g == nil {
+			break
+		}
+		if n, err := s.writeShared(g, data); err != errDesyncBindingMoved {
+			return n, err
+		}
 	}
+	return s.writeOwn(data, addr)
+}
+
+// errDesyncBindingMoved tells that another write moved the session to another
+// association meanwhile.
+var errDesyncBindingMoved = errors.New("desync UDP binding moved")
+
+func (s *desyncBindingSession) writeShared(g *desyncBindingGroup, data []byte) (int, error) {
+	p := s.pool
 	if err := s.waitWrite(g.ready); err != nil {
 		return 0, err
 	}
@@ -340,9 +422,9 @@ func (s *desyncBindingSession) WriteTo(data []byte, addr net.Addr) (int, error) 
 	}
 	previous := g.active
 	ssrc, discovery := desyncDiscovery(data, 1)
-	if discovery && g.key.private == 0 && ssrc != g.key.ssrc {
+	if s.group != g || discovery && ssrc != g.key.ssrc {
 		p.mu.Unlock()
-		return 0, errors.New("desync UDP discovery session changed")
+		return 0, errDesyncBindingMoved
 	}
 	if discovery {
 		g.pending[s] = time.Now().Add(5 * time.Second)
@@ -377,6 +459,127 @@ func (s *desyncBindingSession) WriteTo(data []byte, addr net.Addr) (int, error) 
 	}
 	p.mu.Unlock()
 	return n, err
+}
+
+// writeOwn sends a datagram through the session's own socket, opening it for
+// the first one.
+func (s *desyncBindingSession) writeOwn(data []byte, addr net.Addr) (int, error) {
+	o, err := s.openOwn()
+	if err != nil {
+		return 0, err
+	}
+	if err := s.waitWrite(o.ready); err != nil {
+		return 0, err
+	}
+	p := s.pool
+	p.mu.Lock()
+	err = s.writeErrorLocked()
+	if err == nil && o.closed {
+		err = o.err
+	}
+	p.mu.Unlock()
+	if err != nil {
+		return 0, err
+	}
+	return o.pc.WriteTo(data, addr)
+}
+
+func (s *desyncBindingSession) openOwn() (*desyncOwnSocket, error) {
+	p := s.pool
+	p.mu.Lock()
+	if s.closed {
+		err := s.err
+		p.mu.Unlock()
+		return nil, err
+	}
+	if o := s.own; o != nil {
+		p.mu.Unlock()
+		return o, nil
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	if !s.writeDeadline.IsZero() && s.writeDeadline.Before(deadline) {
+		deadline = s.writeDeadline
+	}
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
+	o := &desyncOwnSocket{ready: make(chan struct{}), cancel: cancel}
+	s.own = o
+	p.wg.Add(1) // include in-flight creation in adapter shutdown
+	p.mu.Unlock()
+	defer p.wg.Done()
+	pc, err := s.ownFactory(ctx)
+	cancel()
+	p.mu.Lock()
+	if err == nil && o.closed {
+		err = o.err // the session closed meanwhile
+	}
+	if err == nil {
+		o.pc = pc
+		_ = pc.SetWriteDeadline(s.writeDeadline)
+		p.stats.NativeSockets++
+		p.stats.OwnSockets++
+		p.wg.Add(1)
+		go s.receiveOwn(o)
+	} else {
+		p.stats.Errors++
+		o.closed, o.err = true, err
+		if s.own == o {
+			s.own = nil // the next datagram tries again
+		}
+		if pc != nil {
+			p.closing = append(p.closing, pc)
+		}
+	}
+	close(o.ready)
+	p.unlock()
+	return o, err
+}
+
+// receiveOwn hands the datagrams of the own socket to ReadFrom one by one, so
+// that a slow reader leaves them in the socket's buffer.
+func (s *desyncBindingSession) receiveOwn(o *desyncOwnSocket) {
+	p := s.pool
+	defer p.wg.Done()
+	pc := N.NewEnhancePacketConn(o.pc)
+	for {
+		data, put, from, err := pc.WaitReadFrom()
+		if err != nil {
+			if put != nil {
+				put()
+			}
+			p.mu.Lock()
+			if !o.closed {
+				p.stats.Errors++
+				p.dropOwnLocked(s, err)
+				if s.group == nil {
+					p.closeSessionLocked(s, err)
+				}
+			}
+			p.unlock()
+			return
+		}
+		select {
+		case s.received <- desyncDatagram{data, put, from}:
+		case <-s.done:
+			if put != nil {
+				put()
+			}
+			return
+		}
+	}
+}
+
+func (p *desyncBindingPool) dropOwnLocked(s *desyncBindingSession, err error) {
+	o := s.own
+	if o == nil {
+		return
+	}
+	s.own = nil
+	o.closed, o.err = true, err
+	o.cancel()
+	if o.pc != nil {
+		p.stats.OwnSockets--
+		p.closing = append(p.closing, o.pc)
+	}
 }
 
 func (s *desyncBindingSession) writeErrorLocked() error {
@@ -459,7 +662,7 @@ func (p *desyncBindingPool) receive(g *desyncBindingGroup) {
 		if ssrc, discovery := desyncDiscovery(buffer[:n], 2); discovery {
 			// A shared native address is valid for each waiting owner of this
 			// SSRC. Discovery never steals the current media recipient.
-			if g.key.private != 0 || ssrc == g.key.ssrc {
+			if ssrc == g.key.ssrc {
 				for s, expires := range g.pending {
 					delete(g.pending, s)
 					if time.Now().Before(expires) {
@@ -515,6 +718,15 @@ func (s *desyncBindingSession) ReadFrom(buffer []byte) (int, net.Addr, error) {
 				return 0, nil, err
 			}
 			return copy(buffer, data), net.UDPAddrFromAddrPort(s.owner.target), nil
+		case d := <-s.received:
+			if timer != nil {
+				timer.Stop()
+			}
+			n := copy(buffer, d.data)
+			if d.put != nil {
+				d.put()
+			}
+			return n, d.from, nil
 		case <-s.done:
 		case <-changed:
 		case <-expires:
@@ -530,6 +742,9 @@ func (s *desyncBindingSession) LocalAddr() net.Addr {
 	defer s.pool.mu.Unlock()
 	if s.group != nil && s.group.pc != nil {
 		return s.group.pc.LocalAddr()
+	}
+	if s.own != nil && s.own.pc != nil {
+		return s.own.pc.LocalAddr()
 	}
 	return &net.UDPAddr{IP: net.IPv4zero}
 }
@@ -557,6 +772,9 @@ func (s *desyncBindingSession) setDeadline(t time.Time, read, write bool) error 
 		s.writeDeadline = t
 		close(s.writeChanged)
 		s.writeChanged = make(chan struct{})
+		if o := s.own; o != nil && o.pc != nil {
+			_ = o.pc.SetWriteDeadline(t)
+		}
 		if g := s.group; g != nil && g.writing == s {
 			return g.pc.SetWriteDeadline(t)
 		}
@@ -566,7 +784,7 @@ func (s *desyncBindingSession) setDeadline(t time.Time, read, write bool) error 
 
 func (s *desyncBindingSession) Close() error {
 	s.pool.mu.Lock()
-	defer s.pool.mu.Unlock()
+	defer s.pool.unlock()
 	s.pool.closeSessionLocked(s, net.ErrClosed)
 	return nil
 }
@@ -587,24 +805,33 @@ func (p *desyncBindingPool) closeSessionLocked(s *desyncBindingSession, err erro
 		}
 	}
 drained:
-	if g := s.group; g != nil {
-		delete(g.members, s)
-		delete(g.pending, s)
-		if g.active == s {
-			g.active = nil
-		}
-		if g.writing == s && g.pc != nil {
-			_ = g.pc.SetWriteDeadline(time.Now())
-		}
-		if len(g.members) == 0 {
-			g.detached = time.Now()
-		}
+	p.dropOwnLocked(s, err)
+	p.leaveLocked(s)
+}
+
+// leaveLocked takes the session off its shared socket.
+func (p *desyncBindingPool) leaveLocked(s *desyncBindingSession) {
+	g := s.group
+	if g == nil {
+		return
+	}
+	s.group = nil
+	delete(g.members, s)
+	delete(g.pending, s)
+	if g.active == s {
+		g.active = nil
+	}
+	if g.writing == s && g.pc != nil {
+		_ = g.pc.SetWriteDeadline(time.Now())
+	}
+	if len(g.members) == 0 {
+		g.detached = time.Now()
 	}
 }
 
-func (p *desyncBindingPool) dropGroupLocked(g *desyncBindingGroup, err error) net.PacketConn {
+func (p *desyncBindingPool) dropGroupLocked(g *desyncBindingGroup, err error) {
 	if g.closed {
-		return nil
+		return
 	}
 	g.closed, g.err = true, err
 	g.cancel()
@@ -614,36 +841,34 @@ func (p *desyncBindingPool) dropGroupLocked(g *desyncBindingGroup, err error) ne
 	for s := range g.members {
 		p.closeSessionLocked(s, err)
 	}
-	return g.pc
+	if g.pc != nil {
+		p.closing = append(p.closing, g.pc)
+	}
 }
 
 func (p *desyncBindingPool) fail(g *desyncBindingGroup, err error) {
 	p.mu.Lock()
-	pc := p.dropGroupLocked(g, err)
-	p.mu.Unlock()
-	if pc != nil {
-		_ = pc.Close()
-	}
+	p.dropGroupLocked(g, err)
+	p.unlock()
 }
 
 func (p *desyncBindingPool) sweep(now time.Time) {
-	var sockets []net.PacketConn
 	p.mu.Lock()
+	defer p.unlock()
 	for _, g := range p.groups {
 		if (!g.detached.IsZero() && now.Sub(g.detached) > p.idle) || now.Sub(g.lastUsed) > 2*p.idle {
-			if pc := p.dropGroupLocked(g, net.ErrClosed); pc != nil {
-				sockets = append(sockets, pc)
+			for s := range g.members {
+				if s.own != nil {
+					p.leaveLocked(s) // it still talks to other peers
+				}
 			}
+			p.dropGroupLocked(g, net.ErrClosed)
 		}
 	}
 	for s := range p.sessions {
-		if s.group == nil && now.Sub(s.created) > p.idle {
+		if s.group == nil && s.own == nil && now.Sub(s.created) > p.idle {
 			p.closeSessionLocked(s, net.ErrClosed)
 		}
-	}
-	p.mu.Unlock()
-	for _, pc := range sockets {
-		_ = pc.Close()
 	}
 }
 
@@ -671,6 +896,7 @@ func (p *desyncBindingPool) snapshot() desyncBindingStats {
 			out.ActiveSockets++
 		}
 	}
+	out.ActiveSockets += out.OwnSockets
 	return out
 }
 
@@ -679,22 +905,14 @@ func (p *desyncBindingPool) Close() error {
 	if !p.closed {
 		p.closed = true
 		close(p.done)
-		var sockets []net.PacketConn
 		for _, g := range p.groups {
-			if pc := p.dropGroupLocked(g, net.ErrClosed); pc != nil {
-				sockets = append(sockets, pc)
-			}
+			p.dropGroupLocked(g, net.ErrClosed)
 		}
 		for s := range p.sessions {
 			p.closeSessionLocked(s, net.ErrClosed)
 		}
-		p.mu.Unlock()
-		for _, pc := range sockets {
-			_ = pc.Close()
-		}
-	} else {
-		p.mu.Unlock()
 	}
+	p.unlock()
 	p.wg.Wait()
 	return nil
 }

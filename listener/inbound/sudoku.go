@@ -4,12 +4,15 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	C "github.com/metacubex/mihomo/constant"
 	LC "github.com/metacubex/mihomo/listener/config"
+	"github.com/metacubex/mihomo/listener/inbounduser"
 	"github.com/metacubex/mihomo/listener/sudoku"
 	"github.com/metacubex/mihomo/log"
 	sudokut "github.com/metacubex/mihomo/transport/sudoku"
+	"github.com/metacubex/mihomo/transport/sudoku/tsudoku"
 )
 
 type SudokuOption struct {
@@ -31,7 +34,7 @@ type SudokuOption struct {
 
 	// sudoku v2, selected by users: key is then the server's private key.
 	Users       []SudokuUser `inbound:"users,omitempty"`
-	PaddingRate float64      `inbound:"padding-rate,omitempty"` // in [0, 1]
+	PaddingRate *float64     `inbound:"padding-rate,omitempty"` // in [0, 1]; Citrus: nil when not set, see ResolvePaddingRate
 	UDPMode     string       `inbound:"udp-mode,omitempty"`     // native UDP, "on" (default), "off" or "force" (native UDP alone)
 
 	// mihomo private extension (not the part of standard Sudoku protocol)
@@ -61,6 +64,7 @@ type Sudoku struct {
 	config     *SudokuOption
 	listeners  []C.Listener
 	serverConf LC.SudokuServer
+	usersMu    sync.Mutex // serializes SetUsers: there is a listener per address
 }
 
 func NewSudoku(options *SudokuOption) (*Sudoku, error) {
@@ -186,3 +190,66 @@ func (s *Sudoku) Close() error {
 }
 
 var _ C.InboundListener = (*Sudoku)(nil)
+
+// Users implements constant.InboundUserUpdater. Only version 2 has users.
+func (s *Sudoku) Users() []C.InboundUser {
+	return listenerUsers(s.userListeners(), func() []C.InboundUser {
+		users := make([]tsudoku.User, len(s.config.Users))
+		for i, u := range s.config.Users {
+			users[i] = tsudoku.User{Credential: u.Key, Name: u.Alias}
+		}
+		return tsudoku.InboundUsers(users)
+	})
+}
+
+// SetUsers implements constant.InboundUserUpdater
+func (s *Sudoku) SetUsers(users []C.InboundUser) error {
+	s.usersMu.Lock()
+	defer s.usersMu.Unlock()
+	return setListenerUsers(s.Name(), s.userListeners(), users)
+}
+
+// SameExceptUsers implements constant.InboundUserUpdater
+func (s *Sudoku) SameExceptUsers(config C.InboundConfig) bool {
+	// users select version 2 of the protocol: without users on both sides
+	// it is not a change of users
+	other, ok := config.(*SudokuOption)
+	return ok && len(s.config.Users) > 0 && len(other.Users) > 0 && equalExceptUsers(s.config, other)
+}
+
+// InboundUsers implements constant.InboundUserLister
+func (s *Sudoku) InboundUsers() []string { return userNames(s.Users()) }
+
+var _ C.InboundUserUpdater = (*Sudoku)(nil)
+var _ C.InboundUserLister = (*Sudoku)(nil)
+
+// userListeners returns the listeners as one userReplacer, nil when s does
+// not listen.
+func (s *Sudoku) userListeners() any {
+	if len(s.listeners) == 0 {
+		return nil
+	}
+	return sudokuListeners(s.listeners)
+}
+
+// sudokuListeners are the listeners of the addresses of an inbound, which
+// have the same users.
+type sudokuListeners []C.Listener
+
+func (ls sudokuListeners) Users() []C.InboundUser {
+	return ls[0].(userReplacer).Users()
+}
+
+// ReplaceUsers fails on the first listener or on none: they validate alike.
+func (ls sudokuListeners) ReplaceUsers(users []C.InboundUser) (change inbounduser.Change, err error) {
+	for i, l := range ls {
+		c, err := l.(userReplacer).ReplaceUsers(users)
+		if err != nil {
+			return inbounduser.Change{}, err
+		}
+		if i == 0 {
+			change = c
+		}
+	}
+	return change, nil
+}

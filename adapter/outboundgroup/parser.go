@@ -7,6 +7,7 @@ import (
 
 	"github.com/dlclark/regexp2"
 
+	"github.com/metacubex/mihomo/adapter"
 	"github.com/metacubex/mihomo/adapter/provider"
 	"github.com/metacubex/mihomo/common/regexp2x"
 	"github.com/metacubex/mihomo/common/structure"
@@ -39,6 +40,8 @@ type GroupCommonOption struct {
 	ExcludeFilter       string   `group:"exclude-filter,omitempty"`
 	ExcludeType         string   `group:"exclude-type,omitempty"`
 	ExpectedStatus      string   `group:"expected-status,omitempty"`
+	MinBytes            int64    `group:"min-bytes,omitempty"`
+	Stall               int      `group:"stall,omitempty"`
 	IncludeAll          bool     `group:"include-all,omitempty"`
 	IncludeAllProxies   bool     `group:"include-all-proxies,omitempty"`
 	IncludeAllProviders bool     `group:"include-all-providers,omitempty"`
@@ -124,6 +127,11 @@ func ParseProxyGroup(config map[string]any, proxyMap map[string]C.Proxy, provide
 		return nil, fmt.Errorf("%s: %w", groupName, err)
 	}
 
+	transfer, err := adapter.NewTransferTest(groupOption.URL, groupOption.MinBytes, groupOption.Stall, groupOption.TestTimeout)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", groupName, err)
+	}
+
 	status := strings.TrimSpace(groupOption.ExpectedStatus)
 	if status == "" {
 		status = "*"
@@ -143,7 +151,7 @@ func ParseProxyGroup(config map[string]any, proxyMap map[string]C.Proxy, provide
 		if _, ok := providersMap[groupName]; ok {
 			return nil, fmt.Errorf("%s: %w", groupName, errDuplicateProvider)
 		}
-		chain, err := newChain(&groupOption, hops, expectedStatus)
+		chain, err := newChain(&groupOption, hops, expectedStatus, transfer)
 		if err != nil {
 			return nil, err
 		}
@@ -171,6 +179,15 @@ func ParseProxyGroup(config map[string]any, proxyMap map[string]C.Proxy, provide
 		} else {
 			addTestUrlToProviders(PDs, groupOption.URL, expectedStatus, groupOption.Filter, uint(groupOption.Interval))
 		}
+		if transfer != nil {
+			for _, pd := range PDs {
+				if pd, ok := pd.(interface {
+					RegisterTransferTest(url string, test adapter.TransferTest)
+				}); ok {
+					pd.RegisterTransferTest(groupOption.URL, *transfer)
+				}
+			}
+		}
 		providers = append(providers, PDs...)
 	}
 
@@ -196,6 +213,9 @@ func ParseProxyGroup(config map[string]any, proxyMap map[string]C.Proxy, provide
 		}
 
 		hc := provider.NewHealthCheck(ps, groupOption.URL, uint(groupOption.TestTimeout), uint(groupOption.Interval), groupOption.Lazy, expectedStatus)
+		if transfer != nil {
+			hc.SetTransferTest(groupOption.URL, *transfer)
+		}
 
 		pd, err := provider.NewCompatibleProvider(groupName, ps, hc)
 		if err != nil {

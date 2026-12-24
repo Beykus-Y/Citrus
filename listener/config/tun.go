@@ -52,6 +52,7 @@ type Tun struct {
 	ExcludeMACAddress                     []string       `yaml:"exclude-mac-address" json:"exclude-mac-address,omitempty"`
 	EndpointIndependentNat                bool           `yaml:"endpoint-independent-nat" json:"endpoint-independent-nat,omitempty"`
 	UDPTimeout                            int64          `yaml:"udp-timeout" json:"udp-timeout,omitempty"`
+	UDPSessionLimit                       int            `yaml:"udp-session-limit" json:"udp-session-limit,omitempty"`
 	ICMPTimeout                           int64          `yaml:"icmp-timeout" json:"icmp-timeout,omitempty"`
 	DisableICMPForwarding                 bool           `yaml:"disable-icmp-forwarding" json:"disable-icmp-forwarding,omitempty"`
 	CongestionController                  string         `yaml:"congestion-controller" json:"congestion-controller,omitempty"`
@@ -97,6 +98,9 @@ func (t *Tun) Sort() {
 	slices.SortFunc(t.Inet6RouteExcludeAddress, netipx.ComparePrefix)
 }
 
+// Equal reports whether the TUN device can stay as it is on a reload. It leaves
+// out UDPSessionLimit, which is not the device's but bounds the sessions of all
+// TUN inbounds, see tunnel.SetTUNUDPSessionLimit.
 func (t *Tun) Equal(other Tun) bool {
 	if t.Enable != other.Enable {
 		return false

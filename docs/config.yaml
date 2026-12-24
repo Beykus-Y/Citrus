@@ -239,6 +239,14 @@ external-controller-routing-mark: 0
 # checks keep their own timeouts. Shorter adapter-internal deadlines may fire first.
 # tcp-connect-timeout: 15000
 
+# What the client-fingerprint names without a version mean (default: modern):
+#   modern:        chrome (auto) = Chrome 155, firefox = Firefox 156 (160 sends the same hello), edge = Edge 157, ios = iOS 26
+#   compatibility: as in mihomo v1.19.34: chrome (auto) = Chrome 133, firefox = Firefox 148, edge = Edge 85, ios = iOS 14
+# Names with a version (chrome155, firefox148, ...), safari, android, 360, qq and randomized are the same under both.
+# restls has its own fingerprints and does not follow it. A reload applies it to new connections.
+# GET /configs/client-fingerprints lists what every name sends, for TLS and for REALITY.
+# client-fingerprint-policy: modern
+
 # 配置 WEB UI 目录，使用 http://{{external-controller}}/ui 访问
 external-ui: /path/to/ui/folder/
 # external-ui (with external-ui-name) must not be the home directory, the config
@@ -329,6 +337,14 @@ tun:
   #   - "::/1"
   #   - "8000::/1"
   # endpoint-independent-nat: false # 启用独立于端点的 NAT
+  # How many UDP sessions all TUN inbounds together (this one and `type: tun` in listeners) keep open. Each local socket
+  # that sends through TUN is a session with an outbound socket of its own, kept for 60 s after the last datagram; sessions
+  # being dialed or closed count too. When the limit is reached, the least recently active sessions are closed, and the
+  # next datagram of a closed one opens it again. 0 or no value is the default, 4096; there is no "unlimited", set a
+  # larger number instead. A negative number is an error. A reload or PATCH /configs changes it without recreating the
+  # TUN device; a lower limit closes the sessions above it. Other inbounds are not limited. The voice sockets that a desync
+  # proxy with udp.stable-binding shares between sessions (at most 64 per proxy) are not counted.
+  # udp-session-limit: 4096
   # include-interface: # 限制被路由的接口。默认不限制，与 `exclude-interface` 冲突
   #   - "lan0"
   # exclude-interface: # 排除路由的接口，与 `include-interface` 冲突
@@ -992,10 +1008,11 @@ proxies: # socks5
     reality-opts:
       public-key: xxx
       short-id: xxx # optional
-      # support-x25519mlkem768: true # 默认开启 (Xray v26.9.8+ 服务端要求), 仅旧版服务端需设为 false; 无 X25519MLKEM768 的 client-fingerprint 会自动注入
+      # support-x25519mlkem768: true # 默认开启 (Xray v26.9.8+ 服务端要求), 仅 v25.5.16 之前的旧版服务端需设为 false; 无 X25519MLKEM768 的 client-fingerprint 会改用 chrome 并写入警告日志
+      # mlkem-client-fingerprint: firefox # optional, the fingerprint of a hello with X25519MLKEM768, in place of client-fingerprint (which stays for support-x25519mlkem768: false); must have X25519MLKEM768 itself: chrome, firefox, safari, ios, edge, ...
       # client-version: 26.11.9 # optional, 上报给服务端的 Xray 版本 (minClientVer/maxClientVer), 默认 26.11.9
       # mldsa65-verify: xxx # optional, Xray 的 mldsa65Verify (分享链接 pqv), base64url 编码的 ML-DSA-65 公钥
-    client-fingerprint: chrome # cannot be empty
+    client-fingerprint: chrome # REALITY without it sends chrome too; "none" is an error
 
   - name: "vless-reality-grpc"
     type: vless
@@ -1021,7 +1038,7 @@ proxies: # socks5
     reality-opts:
       public-key: CrrQSjAG_YkHLwvM2M-7XkKJilgL5upBKCp0od0tLhE
       short-id: 10f897e26c4b9478
-      # support-x25519mlkem768: true # 默认开启, 仅旧版服务端需设为 false
+      # support-x25519mlkem768: true # 默认开启, 仅 v25.5.16 之前的旧版服务端需设为 false
 
   - name: "vless-ws"
     type: vless
@@ -1766,7 +1783,11 @@ proxies: # socks5
     key: "<client_key>" # v1：sudoku 生成的 ED25519 密钥对的私钥，或与服务端相同的 uuid；v2：用户私钥（mihomo generate sudoku-v2-user 的 PrivateKey）
     # server-key: "<server_public_key>" # 仅 v2：服务端公钥（mihomo generate sudoku-v2-keypair 的 PublicKey），填写即为 v2
     aead-method: chacha20-poly1305 # 仅 v1：chacha20-poly1305、aes-128-gcm、none（不建议；none 不提供 AEAD 保护）
-    # padding-rate: 0 # v1 与 v2 通用：填充率，0-1，默认 0。每次写入在 0 到该值之间随机取一个填充概率
+    # padding-rate: 0 # v1 与 v2 通用：填充率，0-1，默认 0（不填充）。双方可不同
+    #   v1：每个连接的每个方向在 0 到该值之间随机取一个填充概率（精确到 1%）；v2：填充量恒为数据量乘以该值
+    #   Citrus: v1 draws a padding probability in [0, padding-rate] per connection and direction, in whole
+    #   percents; v2 always pads by padding-rate x the data. The old padding-min / padding-max (percent) are
+    #   still read: without padding-rate, padding-max / 100 is the rate. An explicit padding-rate wins, 0 too
     # udp-mode: "on" # 仅 v2：on（默认，UDP 走原生 UDP/QUIC）、off（UDP 也走 TCP 会话）、force（TCP 与 UDP 都走原生 UDP/QUIC）
     # conns: 2 # 仅 v2：会话池大小，默认 2
     table-type: prefer_ascii # v1：prefer_ascii、prefer_entropy、up_ascii_down_entropy、up_entropy_down_ascii；v2：只能 prefer_ascii 或 prefer_entropy，整条会话统一
@@ -1939,6 +1960,14 @@ proxy-groups:
     # tolerance: 150
     # lazy: true
     # expected-status: 204 # 当健康检查返回状态码与期望值不符时，认为节点不可用
+    # Transfer check, off by default: after the usual test the proxy must also deliver this many bytes (at most 1048576)
+    # of `url`, which finds connections that open and then freeze. `url` must be an https address of a file at least that
+    # large (generate_204 has no body). Every check downloads min-bytes through every live proxy, 4 at a time in the whole
+    # core. The test belongs to the URL: groups with the same `url` share it. Works in every group and in health-check of
+    # proxy-providers.
+    # min-bytes: 65536
+    # stall: 3000 # ms, the longest pause while reading: 100 to `timeout`, default 3000 or `timeout` if that is less
+    # timeout: 5000 # ms, for the usual test and for the transfer each
     url: "https://cp.cloudflare.com/generate_204"
     interval: 300
 
@@ -2033,6 +2062,13 @@ proxy-providers:
   provider1:
     type: http # http 的 path 可空置，默认储存路径为 homedir 的 proxies 文件夹，文件名为 url 的 md5
     url: "url"
+    # Mirrors to try in order, at most 8, when `url` fails: no connection, a status other than 2xx, a body over
+    # size-limit, or a document without usable proxies. Every update starts from `url` again. `url` gets the usual
+    # 20 s, all addresses together 60 s. The other options hold for every address, but the Authorization,
+    # Proxy-Authorization and Cookie headers go only to the scheme and host of `url`.
+    # This is not the health-check url: it does not affect how the proxies are tested.
+    # fallback-urls:
+    #   - "https://mirror.example/sub"
     interval: 3600
     path: ./provider1.yaml # 默认只允许存储在 citrus 的 Home Dir，如果想存储到其他位置，请通过设置 SAFE_PATHS 环境变量指定额外的安全路径。该环境变量的语法同本操作系统的PATH环境变量解析规则（即Windows下以分号分割，其他系统下以冒号分割）
     proxy: DIRECT
@@ -2072,6 +2108,8 @@ proxy-providers:
       # lazy: true
       url: https://cp.cloudflare.com/generate_204
       # expected-status: 204 # 当健康检查返回状态码与期望值不符时，认为节点不可用
+      # min-bytes: 65536 # transfer check, see the url-test group `auto`; needs its own https url
+      # stall: 3000
     override: # 覆写节点加载时的一些配置项
       skip-cert-verify: true
       name-cert-verify: example.com # 仅修改证书 DNSName 校验目标，不修改 SNI
@@ -2164,6 +2202,8 @@ rule-providers:
     path: /path/to/save/file.yaml # 默认只允许存储在 citrus 的 Home Dir，如果想存储到其他位置，请通过设置 SAFE_PATHS 环境变量指定额外的安全路径。该环境变量的语法同本操作系统的PATH环境变量解析规则（即Windows下以分号分割，其他系统下以冒号分割）
     type: http # http 的 path 可空置，默认储存路径为 homedir 的 rules 文件夹，文件名为 url 的 md5
     url: "url"
+    # fallback-urls: # mirrors tried in order when `url` fails, see provider1 above; a file without rules is a failure too
+    #   - "https://mirror.example/rules.yaml"
     proxy: DIRECT
     # size-limit: 10240 # 限制下载文件最大为10kb，超出则本次更新失败（不会截断）；默认为0即使用 64MiB 上限，-1 为不限制
   rule2:
@@ -2255,12 +2295,12 @@ sub-rules:
 
 # 流量入站
 # listeners 的用户可在运行时通过 API 增删改，无需重建监听器（vless、trojan、anytls、trusttunnel、
-# tuic、多用户 shadowsocks、socks/http/mixed）：GET/PUT/POST /inbounds/{name}/users，
+# tuic、naive、sudoku v2、多用户 shadowsocks、socks/http/mixed）：GET/PUT/POST /inbounds/{name}/users，
 # PATCH/DELETE /inbounds/{name}/users/{user}。改动只在内存中，重新加载配置会恢复配置中的用户；
 # 仅 users 不同的配置重载会原地更新用户而不重建监听器。
 # The users of the listeners below can be changed at runtime through the API without
-# recreating the listener (vless, trojan, anytls, trusttunnel, tuic, multi-user shadowsocks,
-# socks/http/mixed): GET/PUT/POST /inbounds/{name}/users, PATCH/DELETE
+# recreating the listener (vless, trojan, anytls, trusttunnel, tuic, naive, sudoku v2, multi-user
+# shadowsocks, socks/http/mixed): GET/PUT/POST /inbounds/{name}/users, PATCH/DELETE
 # /inbounds/{name}/users/{user}. The changes live in memory; a config reload sets the users
 # of the config again, and a reload that changes only the users updates them in place.
 #
@@ -2893,7 +2933,11 @@ listeners:
     #   - key: "<user_credential>" # 用户凭据（mihomo generate sudoku-v2-user 的 Credential）
     #     alias: alice # 可选：用户名，用于日志和 IN-USER 规则；默认为 UID 的十六进制
     aead-method: chacha20-poly1305 # 仅 v1：chacha20-poly1305、aes-128-gcm、none（不建议；none 不提供 AEAD 保护）
-    # padding-rate: 0 # v1 与 v2 通用：填充率，0-1，默认 0。每次写入在 0 到该值之间随机取一个填充概率
+    # padding-rate: 0 # v1 与 v2 通用：填充率，0-1，默认 0（不填充）。双方可不同
+    #   v1：每个连接的每个方向在 0 到该值之间随机取一个填充概率（精确到 1%）；v2：填充量恒为数据量乘以该值
+    #   Citrus: v1 draws a padding probability in [0, padding-rate] per connection and direction, in whole
+    #   percents; v2 always pads by padding-rate x the data. The old padding-min / padding-max (percent) are
+    #   still read: without padding-rate, padding-max / 100 is the rate. An explicit padding-rate wins, 0 too
     # udp-mode: "on" # 仅 v2：on（默认，同端口提供原生 UDP）、off、force（只提供原生 UDP，不监听 TCP，仅供 udp-mode: force 的客户端；不能开启 httpmask，fallback 不起作用）
     table-type: prefer_ascii # v1：prefer_ascii、prefer_entropy、up_ascii_down_entropy、up_entropy_down_ascii；v2 不读此项
     # custom-table: xpxvvpvv # 仅 v1：自定义字节布局，必须包含2个x、2个p、4个v，可随意组合；只对 entropy 方向生效

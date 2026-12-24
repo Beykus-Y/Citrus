@@ -36,6 +36,10 @@ const RealityMaxShortIDLen = 8
 // by default, servers can reject clients outside their minClientVer..maxClientVer range.
 const RealityDefaultClientVersion = "26.11.9"
 
+// RealityDefaultFingerprint is the client-fingerprint of a REALITY client that sets none, as in
+// Xray: REALITY can't do without uTLS. An explicit "none" stays an error.
+const RealityDefaultFingerprint = "chrome"
+
 type RealityConfig struct {
 	PublicKey     *ecdh.PublicKey
 	ShortID       [RealityMaxShortIDLen]byte
@@ -45,6 +49,36 @@ type RealityConfig struct {
 	// DisableX25519MLKEM768 removes X25519MLKEM768 from the client hello, which only some old
 	// REALITY servers need; Xray v26.9.8+ servers silently reject such a hello.
 	DisableX25519MLKEM768 bool
+
+	// MLKEMFingerprint is the client-fingerprint name of a hello with X25519MLKEM768; empty keeps
+	// the fingerprint of the proxy. It is resolved on every handshake, as FingerprintPolicy may
+	// change.
+	MLKEMFingerprint string
+}
+
+// CheckRealityMLKEMFingerprint checks a name for RealityConfig.MLKEMFingerprint: replacing it by
+// chrome, as REALITY does with a client-fingerprint, would go against the point of naming one.
+func CheckRealityMLKEMFingerprint(name string) error {
+	fingerprint, ok := GetFingerprint(name)
+	if !ok {
+		return fmt.Errorf("invalid REALITY mlkem-client-fingerprint %q", name)
+	}
+	if _, reason := chooseRealityFingerprint(fingerprint, true); reason != "" {
+		return fmt.Errorf("REALITY mlkem-client-fingerprint %q (%s) %s", name, fingerprint.Str(), reason)
+	}
+	return nil
+}
+
+// authFailure explains err, the failure of a handshake in which the server answered with a
+// certificate that is not the REALITY one. A REALITY server does that to any client it does not
+// accept, and never says why. The client does not try again with other key shares: whoever answers
+// in place of the server could then talk it out of X25519MLKEM768.
+func (c *RealityConfig) authFailure(err error) error {
+	hint := "a server older than Xray v25.5.16 needs support-x25519mlkem768: false"
+	if c.DisableX25519MLKEM768 {
+		hint = "Xray v26.9.8+ refuses support-x25519mlkem768: false"
+	}
+	return fmt.Errorf("REALITY authentication failed: %w; check public-key, short-id, servername and the clock (%s)", err, hint)
 }
 
 // ParseRealityClientVersion parses an Xray version like "26.10.10" into the bytes of REALITY's session ID.
@@ -73,6 +107,11 @@ func ParseRealityMldsa65Verify(publicKey string) (*mldsa.PublicKey, error) {
 }
 
 func GetRealityConn(ctx context.Context, conn net.Conn, fingerprint UClientHelloID, serverName string, realityConfig *RealityConfig) (net.Conn, error) {
+	if realityConfig.MLKEMFingerprint != "" && !realityConfig.DisableX25519MLKEM768 {
+		if mlkemFingerprint, ok := GetFingerprint(realityConfig.MLKEMFingerprint); ok {
+			fingerprint = mlkemFingerprint
+		}
+	}
 	for retry := 0; ; retry++ {
 		verifier := &realityVerifier{
 			serverName:    serverName,
@@ -146,6 +185,9 @@ func GetRealityConn(ctx context.Context, conn net.Conn, fingerprint UClientHello
 
 		err = uConn.HandshakeContext(ctx)
 		if err != nil {
+			if verifier.rejected {
+				err = realityConfig.authFailure(err)
+			}
 			return nil, err
 		}
 
@@ -153,7 +195,7 @@ func GetRealityConn(ctx context.Context, conn net.Conn, fingerprint UClientHello
 
 		if !verifier.verified {
 			go realityClientFallback(uConn, uConfig.ServerName, uConn.ClientHelloID)
-			return nil, errors.New("REALITY authentication failed")
+			return nil, realityConfig.authFailure(errors.New("the server sent the certificate of its target"))
 		}
 
 		return uConn, nil
@@ -218,6 +260,7 @@ type realityVerifier struct {
 	authKey       []byte
 	mldsa65Verify *mldsa.PublicKey
 	verified      bool
+	rejected      bool // the server's certificate is neither the REALITY one nor a trusted one
 }
 
 func (c *realityVerifier) VerifyConnection(state utls.ConnectionState) error {
@@ -236,6 +279,7 @@ func (c *realityVerifier) VerifyConnection(state utls.ConnectionState) error {
 		opts.Intermediates.AddCert(cert)
 	}
 	if _, err := certs[0].Verify(opts); err != nil {
+		c.rejected = true
 		return err
 	}
 	return nil

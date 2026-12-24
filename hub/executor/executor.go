@@ -30,6 +30,7 @@ import (
 	"github.com/metacubex/mihomo/component/resolver"
 	"github.com/metacubex/mihomo/component/resource"
 	"github.com/metacubex/mihomo/component/sniffer"
+	tlsC "github.com/metacubex/mihomo/component/tls"
 	"github.com/metacubex/mihomo/component/trie"
 	"github.com/metacubex/mihomo/component/updater"
 	"github.com/metacubex/mihomo/config"
@@ -241,6 +242,8 @@ func GetGeneral() *config.General {
 		KeepAliveIdle:     int(keepalive.KeepAliveIdle() / time.Second),
 		DisableKeepAlive:  keepalive.DisableKeepAlive(),
 		UserStats:         statistic.UserStatsEnabled(),
+
+		ClientFingerprintPolicy: tlsC.GetFingerprintPolicy().String(),
 	}
 	general.LogFormat, general.LogTimestampFormat = log.Format()
 
@@ -299,6 +302,9 @@ func updateEgressGuard(o *egress.Options) {
 }
 
 func updateTun(general *config.General) {
+	if err := tunnel.SetTUNUDPSessionLimit(general.Tun.UDPSessionLimit); err != nil {
+		log.Errorln("tun udp-session-limit: %s", err)
+	}
 	listener.ReCreateTun(general.Tun, tunnel.Tunnel)
 }
 
@@ -520,6 +526,8 @@ func updateGeneral(general *config.General, logging bool) {
 
 	adapter.UnifiedDelay.Store(general.UnifiedDelay)
 	statistic.SetUserStatsEnabled(general.UserStats)
+	fingerprintPolicy, _ := tlsC.ParseFingerprintPolicy(general.ClientFingerprintPolicy) // parseGeneral has checked it
+	tlsC.SetFingerprintPolicy(fingerprintPolicy)
 
 	dialer.DefaultInterface.Store(general.Interface)
 	dialer.DefaultRoutingMark.Store(int32(general.RoutingMark))
