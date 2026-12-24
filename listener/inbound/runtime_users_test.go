@@ -318,9 +318,14 @@ func setupRuntimeTunnel() {
 // startRuntimeInbound registers in as a `listeners:` inbound and returns
 // the address its clients dial (the TCP one).
 func startRuntimeInbound(t *testing.T, in C.InboundListener) netip.AddrPort {
-	listener.PatchInboundListeners(map[string]C.InboundListener{in.Name(): in}, tunnel.Tunnel, false)
 	t.Cleanup(func() { listener.PatchInboundListeners(nil, tunnel.Tunnel, true) })
-	addrs := splitAddrs(in.Address())
+	// An inbound with TCP and UDP takes a random TCP port and needs the same
+	// one for UDP, which may be in use or, on Windows, reserved: try others.
+	var addrs []string
+	for i := 0; i < 10 && len(addrs) == 0; i++ {
+		listener.PatchInboundListeners(map[string]C.InboundListener{in.Name(): in}, tunnel.Tunnel, false)
+		addrs = splitAddrs(in.Address())
+	}
 	require.NotEmpty(t, addrs, "inbound %s does not listen", in.Name())
 	return netip.MustParseAddrPort(addrs[0])
 }
