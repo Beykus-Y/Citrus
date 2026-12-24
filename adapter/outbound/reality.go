@@ -19,6 +19,9 @@ type RealityOptions struct {
 	// SupportX25519MLKEM768 is enabled by default, Xray v26.9.8+ servers require it.
 	// Set it to false only for old REALITY servers.
 	SupportX25519MLKEM768 *bool `proxy:"support-x25519mlkem768,omitempty"`
+
+	// MLKEMClientFingerprint replaces client-fingerprint in a hello with X25519MLKEM768.
+	MLKEMClientFingerprint string `proxy:"mlkem-client-fingerprint,omitempty"`
 }
 
 func (o RealityOptions) Parse() (*tlsC.RealityConfig, error) {
@@ -59,6 +62,13 @@ func (o RealityOptions) Parse() (*tlsC.RealityConfig, error) {
 			if err != nil {
 				return nil, err
 			}
+		}
+
+		if o.MLKEMClientFingerprint != "" {
+			if err = tlsC.CheckRealityMLKEMFingerprint(o.MLKEMClientFingerprint); err != nil {
+				return nil, err
+			}
+			config.MLKEMFingerprint = o.MLKEMClientFingerprint
 		}
 
 		return config, nil
