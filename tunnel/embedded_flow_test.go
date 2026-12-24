@@ -24,6 +24,7 @@ func TestEmbeddedFlowGateCancelsAndRejectsLateTrackers(t *testing.T) {
 		t.Fatal("could not register pending ingress")
 	}
 	EndEmbeddedFlows()
+	old.unregister(left)
 	if old.context().Err() != context.Canceled {
 		t.Fatal("pending dial context not canceled")
 	}
@@ -90,7 +91,17 @@ func TestUDPHandoffDoesNotAdoptNextEmbeddedGeneration(t *testing.T) {
 	fresh := embeddedFlows.Load()
 	key := "127.0.0.1:31212"
 	fresh.udpTable().GetOrCreate(key, func() C.PacketSender { return reportingSender{result: p.result} })
-	old.udpTable().Delete(key)
+	// Exercise the actual reader defer (sender close, socket close, NAT delete)
+	// after the new session has installed exactly the same NAT key.
+	old.udpTable().GetOrCreate(key, func() C.PacketSender { return newPacketSender() })
+	pc := &finishedUDPReader{}
+	handleUDPToLocal(old.udpTable(), nil, pc, newPacketSender(), key, netip.AddrPort{}, nil)
+	if !pc.closed {
+		t.Fatal("UDP reader did not release its socket")
+	}
+	if _, found := old.udpTable().GetOrCreate(key, func() C.PacketSender { return nil }); found {
+		t.Fatal("deferred cleanup did not remove the old mapping")
+	}
 	close(p.resume)
 	select {
 	case got := <-p.result:
@@ -102,5 +113,40 @@ func TestUDPHandoffDoesNotAdoptNextEmbeddedGeneration(t *testing.T) {
 	}
 	if _, found := fresh.udpTable().GetOrCreate(key, func() C.PacketSender { return nil }); !found {
 		t.Fatal("late old-session cleanup deleted the new session")
+	}
+}
+
+type finishedUDPReader struct {
+	C.PacketConn
+	closed bool
+}
+
+func (*finishedUDPReader) SetReadDeadline(time.Time) error { return nil }
+func (*finishedUDPReader) WaitReadFrom() ([]byte, func(), net.Addr, error) {
+	return nil, nil, nil, io.EOF
+}
+func (p *finishedUDPReader) Close() error { p.closed = true; return nil }
+
+func TestEmbeddedCanceledRetryDoesNotDial(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := retry(ctx, func(context.Context) (int, error) { t.Fatal("dial invoked after cancellation"); return 0, nil }, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestEmbeddedMissingOutboundReturnsError(t *testing.T) {
+	oldP, oldProviders := UpdateProxies(nil, nil)
+	defer UpdateProxies(oldP, oldProviders)
+	oldR, oldS, oldRP := UpdateRules(nil, nil, nil)
+	defer UpdateRules(oldR, oldS, oldRP)
+	oldMode := Mode()
+	defer SetMode(oldMode)
+	for _, m := range []TunnelMode{Direct, Global, Rule} {
+		SetMode(m)
+		if proxy, _, err := resolveMetadata(&C.Metadata{Type: C.INNER, NetWork: C.UDP, DstIP: netip.MustParseAddr("127.0.0.1"), DstPort: 53}); err == nil || proxy != nil {
+			t.Fatalf("%v: proxy %v, error %v", m, proxy, err)
+		}
 	}
 }

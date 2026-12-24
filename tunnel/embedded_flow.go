@@ -7,6 +7,8 @@ import (
 	"sync/atomic"
 
 	"github.com/metacubex/mihomo/component/nat"
+	C "github.com/metacubex/mihomo/constant"
+	icontext "github.com/metacubex/mihomo/context"
 )
 
 // The standalone CLI never installs this gate. In-process SDK users can
@@ -19,12 +21,13 @@ type embeddedFlowRun struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	mu      sync.Mutex
-	pending map[net.Conn]struct{}
+	pending map[net.Conn]int
+	workers sync.WaitGroup
 }
 
 func BeginEmbeddedFlows() {
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &embeddedFlowRun{ctx: ctx, cancel: cancel, pending: make(map[net.Conn]struct{})}
+	r := &embeddedFlowRun{ctx: ctx, cancel: cancel, pending: make(map[net.Conn]int)}
 	if old := embeddedFlows.Swap(r); old != nil {
 		old.stop()
 	}
@@ -66,8 +69,8 @@ func (r *embeddedFlowRun) stop() {
 	}
 }
 
-// Register incoming TCP sockets before sniffing/connecting, not after. This
-// lets Stop interrupt a half-open local connection that has no tracker yet.
+// Admit a worker under the same lock as stop; for TCP also track its
+// socket immediately, before it has an outbound tracker.
 func (r *embeddedFlowRun) register(c net.Conn) bool {
 	if r == nil {
 		return true
@@ -77,7 +80,10 @@ func (r *embeddedFlowRun) register(c net.Conn) bool {
 	if r.ctx.Err() != nil {
 		return false
 	}
-	r.pending[c] = struct{}{}
+	r.workers.Add(1)
+	if c != nil {
+		r.pending[c]++
+	}
 	return true
 }
 
@@ -86,8 +92,13 @@ func (r *embeddedFlowRun) unregister(c net.Conn) {
 		return
 	}
 	r.mu.Lock()
-	delete(r.pending, c)
+	if r.pending[c] > 1 {
+		r.pending[c]--
+	} else {
+		delete(r.pending, c)
+	}
 	r.mu.Unlock()
+	r.workers.Done()
 }
 
 // admitTracker serializes late tracker admission with stop. Stop cancels
@@ -105,4 +116,49 @@ func (r *embeddedFlowRun) admitTracker(f func()) bool {
 	}
 	f()
 	return true
+}
+
+// WaitEmbeddedFlows joins the canceled generation after its tracked outbound
+// sockets have been closed. No new root worker can register after stop().
+func WaitEmbeddedFlows() {
+	if r := embeddedFlows.Load(); r != nil {
+		r.workers.Wait()
+	}
+}
+
+// A child is retained before starting its goroutine while its parent already
+// holds a worker reference. This remains safe if shutdown is waiting.
+func (r *embeddedFlowRun) child() {
+	if r != nil {
+		r.workers.Add(1)
+	}
+}
+func (r *embeddedFlowRun) childDone() {
+	if r != nil {
+		r.workers.Done()
+	}
+}
+
+// BindTCPIngress is an internal, optional hook for the three embedded TCP
+// client listeners. Capture the generation before parsing any client data.
+// An old listener cannot register in the next run: the SDK closes it before
+// that run is installed, and we check its closed flag *after* loading the run.
+func (t tunnel) BindTCPIngress(c net.Conn, closed func() bool) (C.Tunnel, func()) {
+	r := embeddedFlows.Load()
+	if r == nil {
+		return t, nil // CLI
+	}
+	if closed() || Status() != Running || !r.register(c) {
+		return nil, nil
+	}
+	return boundTCPIngress{tunnel: t, run: r}, func() { r.unregister(c) }
+}
+
+type boundTCPIngress struct {
+	tunnel
+	run *embeddedFlowRun
+}
+
+func (t boundTCPIngress) HandleTCPConn(c net.Conn, m *C.Metadata) {
+	handleTCPConnForRun(icontext.NewConnContext(c, m), t.run)
 }

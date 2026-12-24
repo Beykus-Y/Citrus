@@ -115,8 +115,12 @@ func parseConfig(yaml string) (*config.Config, error) {
 		return nil, errors.New("pass the platform TUN descriptor in Start, not YAML")
 	}
 	for _, listener := range raw.Listeners {
-		if listener["type"] == "tun" {
+		switch listener["type"] {
+		case "http", "socks", "mixed": // same client endpoints as the top-level ports
+		case "tun":
 			return nil, errors.New("named TUN listeners are not supported in embedded mode; use the top-level tun and platform SDK")
+		default:
+			return nil, fmt.Errorf("unsupported embedded listener type %v: only http, socks and mixed client listeners are supported", listener["type"])
 		}
 	}
 	// The upstream parser supplies a non-empty default UI download URL even
@@ -460,6 +464,7 @@ func ResetNetwork() error {
 	iface.FlushCache()
 	resolver.ResetConnection()
 	statistic.DefaultManager.Range(func(c statistic.Tracker) bool { _ = c.Close(); return true })
+	tunnel.WaitEmbeddedFlows()
 	tunnel.BeginEmbeddedFlows()
 	tunnel.OnRunning()
 	return nil

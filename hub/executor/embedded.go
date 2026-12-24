@@ -35,13 +35,6 @@ func StopEmbedded() error {
 	mux.Lock()
 	defer mux.Unlock()
 	tunnel.OnSuspend()
-	updateListeners(&config.General{}, nil, true)
-	listener.PatchTunnel(nil, tunnel.Tunnel)
-	listener.Cleanup()
-	resolver.StoreFakePoolState()
-	resolver.ResetConnection()
-	updateDNS(&config.DNS{}, false)
-	updateNTP(&config.NTP{})
 	var errs []error
 	statistic.DefaultManager.Range(func(c statistic.Tracker) bool {
 		if err := c.Close(); err != nil {
@@ -49,6 +42,16 @@ func StopEmbedded() error {
 		}
 		return true
 	})
+	// EndEmbeddedFlows has already canceled admission and closed pending TCP
+	// handshakes. Closing tracked outbounds above unblocks established relays.
+	tunnel.WaitEmbeddedFlows()
+	updateListeners(&config.General{}, nil, true)
+	listener.PatchTunnel(nil, tunnel.Tunnel)
+	listener.Cleanup()
+	resolver.StoreFakePoolState()
+	resolver.ResetConnection()
+	updateDNS(&config.DNS{}, false)
+	updateNTP(&config.NTP{})
 	oldProxies, oldProviders := tunnel.UpdateProxies(nil, nil)
 	_, _, oldRuleProviders := tunnel.UpdateRules(nil, nil, nil)
 	tunnel.UpdateListeners(nil)

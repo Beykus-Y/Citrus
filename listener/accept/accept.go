@@ -6,6 +6,7 @@ import (
 	"net"
 	"time"
 
+	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/log"
 )
 
@@ -39,4 +40,23 @@ func Next(l net.Listener, closed func() bool) (net.Conn, error) {
 		}
 		time.Sleep(delay)
 	}
+}
+
+// ServeTCP binds an embedded handshake to its run before dispatching it.
+// Other tunnel implementations and the standalone CLI keep their normal path.
+func ServeTCP(t C.Tunnel, c net.Conn, closed func() bool, serve func(C.Tunnel)) {
+	if binder, ok := t.(interface {
+		BindTCPIngress(net.Conn, func() bool) (C.Tunnel, func())
+	}); ok {
+		bound, done := binder.BindTCPIngress(c, closed)
+		if bound == nil {
+			_ = c.Close()
+			return
+		}
+		if done != nil {
+			go func() { defer done(); serve(bound) }()
+			return
+		}
+	}
+	go serve(t)
 }

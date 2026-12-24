@@ -67,7 +67,7 @@ core config mechanisms is not a security sandbox and may need resources.
 Keep state/config/logs private; avoid logging credentials or sending raw
 diagnostics off-device without consent. Embedded mode rejects the external
 controller/UI, host iptables/system-clock mutation, automatic geodata updates, standalone redir/tproxy,
-SS/TUIC server listeners, standalone tunnels and `dns.listen` (internal
+server listeners and standalone tunnels. Named client listeners may be http, socks or mixed. It also rejects `dns.listen` (internal
 resolver and TUN DNS hijack remain part of the engine). Mobile platform-TUN
 geometry is immutable on UpdateConfig; restart to replace it. A parser error
 keeps the active configuration; an apply/runtime error can stop the engine,

@@ -484,6 +484,9 @@ func resolveMetadata(metadata *C.Metadata) (proxy C.Proxy, rule C.Rule, err erro
 	default:
 		proxy, rule, err = match(metadata, helper)
 	}
+	if err == nil && proxy == nil {
+		err = errors.New("route has no available outbound proxy")
+	}
 	return
 }
 
@@ -500,11 +503,12 @@ func processUDP(queue chan queuedUDP) {
 }
 
 func handleUDPConn(packet C.PacketAdapter, embedded *embeddedFlowRun) {
-	if embedded != embeddedFlows.Load() || embedded.context().Err() != nil || !isHandle(packet.Metadata().Type) {
+	if embedded != embeddedFlows.Load() || !isHandle(packet.Metadata().Type) || !embedded.register(nil) {
 		packet.Drop()
 		return
 	}
 
+	defer embedded.unregister(nil)
 	metadata := packet.Metadata()
 	if !metadata.Valid() {
 		packet.Drop()
@@ -587,11 +591,17 @@ func handleUDPConn(packet C.PacketAdapter, embedded *embeddedFlowRun) {
 			oAddrPort := dialMetadata.AddrPort()
 			writeBackProxy := nat.NewWriteBackProxy(packet)
 
-			go handleUDPToLocal(table, writeBackProxy, pc, sender, key, oAddrPort, session)
+			embedded.child()
+			go func() {
+				defer embedded.childDone()
+				handleUDPToLocal(table, writeBackProxy, pc, sender, key, oAddrPort, session)
+			}()
 			return pc, writeBackProxy, nil
 		}
 
+		embedded.child()
 		go func() {
+			defer embedded.childDone()
 			pc, proxy, err := dial()
 			if err != nil {
 				session.release()
@@ -654,7 +664,10 @@ func protocolVerdict(metadata *C.Metadata) bool {
 }
 
 func handleTCPConn(connCtx C.ConnContext) {
-	embedded := embeddedFlows.Load()
+	handleTCPConnForRun(connCtx, embeddedFlows.Load())
+}
+
+func handleTCPConnForRun(connCtx C.ConnContext, embedded *embeddedFlowRun) {
 	if !isHandle(connCtx.Metadata().Type) || !embedded.register(connCtx.Conn()) {
 		_ = connCtx.Conn().Close()
 		return
@@ -1007,6 +1020,9 @@ func shouldStopRetry(err error) bool {
 func retry[T any](ctx context.Context, ft func(context.Context) (T, error), fe func(err error)) (t T, err error) {
 	s := slowdown.New()
 	for i := 0; i < 10; i++ {
+		if err = ctx.Err(); err != nil {
+			return
+		}
 		t, err = ft(ctx)
 		if err != nil {
 			if fe != nil {

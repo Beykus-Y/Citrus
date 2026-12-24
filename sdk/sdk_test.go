@@ -319,3 +319,104 @@ func TestFailedTunDoesNotPublishReadyOrAdmitTraffic(t *testing.T) {
 		t.Fatal("no failed reload event")
 	}
 }
+
+func TestStopJoinsAdmittedWorkBeforeReleasingRoutes(t *testing.T) {
+	defer Stop()
+	if err := Start(yamlFor(pickPort(t)), -1); err != nil {
+		t.Fatal(err)
+	}
+	// Model a worker paused just before it returns from a canceled request.
+	left, right := net.Pipe()
+	defer right.Close()
+	bound, release := tunnel.Tunnel.BindTCPIngress(left, func() bool { return false })
+	if bound == nil || release == nil {
+		t.Fatal("worker was not admitted")
+	}
+	var once sync.Once
+	finish := func() { once.Do(release) }
+	defer finish()
+	stopped := make(chan error, 1)
+	go func() { stopped <- Stop() }()
+	_ = right.SetReadDeadline(time.Now().Add(5 * time.Second))
+	var b [1]byte
+	if _, err := right.Read(b[:]); !errors.Is(err, io.EOF) {
+		t.Fatalf("pending worker was not canceled: %v", err)
+	}
+	if tunnel.SnapshotRules().Proxies["DIRECT"] == nil {
+		t.Fatal("routes released before worker exit")
+	}
+	select {
+	case <-stopped:
+		t.Fatal("Stop returned with an outstanding worker")
+	default:
+	}
+	finish()
+	select {
+	case err := <-stopped:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Stop did not finish after worker exited")
+	}
+	if len(tunnel.SnapshotRules().Proxies) != 0 {
+		t.Fatal("stopped engine kept routes")
+	}
+}
+
+func TestRestartClosesAcceptedHandshake(t *testing.T) {
+	defer Stop()
+	port := pickPort(t)
+	conf := yamlFor(port)
+	if err := Start(conf, -1); err != nil {
+		t.Fatal(err)
+	}
+	connect := func() net.Conn {
+		t.Helper()
+		c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 2*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+		// Negotiating a SOCKS5 method proves Accept and protocol parsing finished,
+		// but no destination, tracked outbound or tunnel.HandleTCPConn exists yet.
+		if _, err = c.Write([]byte{5, 1, 0}); err != nil {
+			c.Close()
+			t.Fatal(err)
+		}
+		var hello [2]byte
+		if _, err = io.ReadFull(c, hello[:]); err != nil || hello != [2]byte{5, 0} {
+			c.Close()
+			t.Fatalf("SOCKS negotiation: %v, %v", hello, err)
+		}
+		return c
+	}
+	old := connect()
+	defer old.Close()
+	if err := Restart(conf, -1); err != nil {
+		t.Fatal(err)
+	}
+	_ = old.SetReadDeadline(time.Now().Add(time.Second))
+	var b [1]byte
+	if _, err := old.Read(b[:]); !errors.Is(err, io.EOF) {
+		t.Fatalf("old accepted socket not closed: %v", err)
+	}
+	fresh := connect()
+	fresh.Close()
+}
+
+func TestEmbeddedNamedListenersMatchClientOnlyContract(t *testing.T) {
+	defer Stop()
+	for _, kind := range []string{"redir", "tproxy", "tunnel", "shadowsocks", "tuic", "trojan"} {
+		conf := yamlFor(pickPort(t)) + "listeners: [{name: extra, type: " + kind + "}]\n"
+		if err := ValidateConfig(conf); err == nil || !strings.Contains(err.Error(), "unsupported embedded listener type") {
+			t.Fatalf("%s: %v", kind, err)
+		}
+	}
+	for _, kind := range []string{"socks", "mixed", "http"} {
+		conf := yamlFor(pickPort(t)) + fmt.Sprintf("listeners: [{name: extra, type: %s, listen: 127.0.0.1, port: %d}]\n", kind, pickPort(t))
+		if err := ValidateConfig(conf); err != nil {
+			t.Fatalf("%s: %v", kind, err)
+		}
+	}
+}

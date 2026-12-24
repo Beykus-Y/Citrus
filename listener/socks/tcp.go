@@ -145,7 +145,7 @@ func NewWithConfig(config LC.AuthServer, lc C.InboundListenConfig, tunnel C.Tunn
 					store = authStore.Nil
 				}
 			}
-			go handleSocks(c, tunnel, store, additions...)
+			accept.ServeTCP(tunnel, c, sl.closed.Load, func(bound C.Tunnel) { handleSocks(c, bound, store, additions...) })
 		}
 	}()
 
