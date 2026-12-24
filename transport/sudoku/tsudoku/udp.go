@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/metacubex/mihomo/listener/inbounduser"
 	"github.com/metacubex/mihomo/transport/sudoku/tsudoku/session"
 )
 
@@ -72,7 +73,7 @@ type udpPeer struct {
 	addr         *net.UDPAddr // as QUIC knows the peer
 	to           net.Addr     // as the socket does
 	p            *session.Packets
-	user         string
+	user         *inbounduser.Entry
 	hello, reply []byte
 	seen         time.Time // of the last packet; owned by ReadFrom
 }
@@ -94,6 +95,10 @@ func (s *udpServer) ReadFrom(b []byte) (int, net.Addr, error) {
 		switch {
 		case u == nil:
 			s.accept(pkt, from, ap)
+		case u.user.Revoked():
+			// Citrus: the user was removed or re-keyed. As from an unknown
+			// address; the session stays for WriteTo to send its end.
+			s.accept(pkt, from, ap)
 		case bytes.Equal(pkt, u.hello): // the server hello was lost
 			s.pc.WriteTo(u.reply, from)
 		default:
@@ -108,12 +113,16 @@ func (s *udpServer) ReadFrom(b []byte) (int, net.Addr, error) {
 // accept answers a datagram from an unknown address if it is a valid hello,
 // and forgets the addresses that have been silent for long.
 func (s *udpServer) accept(hello []byte, from net.Addr, ap netip.AddrPort) {
-	reply, p, uid, err := s.s.hs.AcceptPacket(hello)
+	reply, p, user, err := s.s.hs.AcceptPacket(hello)
 	if err != nil {
 		return // no reply, as from a closed port
 	}
+	entry, ok := s.s.entry(user)
+	if !ok {
+		return
+	}
 	now := time.Now()
-	u := &udpPeer{addr: net.UDPAddrFromAddrPort(ap), to: from, p: p, user: s.s.users[uid],
+	u := &udpPeer{addr: net.UDPAddrFromAddrPort(ap), to: from, p: p, user: entry,
 		hello: bytes.Clone(hello), reply: reply, seen: now}
 	s.mu.Lock()
 	if now.Sub(s.swept) > peerIdle {

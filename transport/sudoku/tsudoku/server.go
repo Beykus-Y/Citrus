@@ -3,15 +3,16 @@ package tsudoku
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
 	"errors"
 	"io"
 	"net"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	N "github.com/metacubex/mihomo/common/net"
+	"github.com/metacubex/mihomo/listener/inbounduser"
 	"github.com/metacubex/mihomo/transport/socks5"
 	"github.com/metacubex/mihomo/transport/sudoku/tsudoku/mux"
 	"github.com/metacubex/mihomo/transport/sudoku/tsudoku/session"
@@ -22,8 +23,11 @@ import (
 
 // Server accepts sessions and hands their streams to the handlers.
 type Server struct {
-	hs    *session.Server
-	users map[session.UID]string // names of the users, by UID
+	hs *session.Server
+
+	// Citrus: the users, replaced at runtime (users.go).
+	users   *inbounduser.Set[session.UID]
+	usersMu sync.Mutex // serializes ReplaceUsers
 
 	// HandleTCP serves a connection to addr; user names the client.
 	HandleTCP func(conn net.Conn, addr socks5.Addr, user string)
@@ -49,24 +53,15 @@ type User struct {
 
 // NewServer returns a server with the private key and the users it admits.
 func NewServer(privateKey string, users []User, paddingRate float64) (*Server, error) {
-	creds := make([]string, len(users))
-	names := make(map[session.UID]string, len(users))
-	for i, u := range users {
-		uid, err := session.CredentialUID(u.Credential)
-		if err != nil {
-			return nil, err
-		}
-		creds[i] = u.Credential
-		names[uid] = u.Name
-		if u.Name == "" {
-			names[uid] = hex.EncodeToString(uid[:])
-		}
-	}
-	hs, err := session.NewServer(privateKey, creds, paddingRate)
+	set, err := inbounduser.New(userKey, InboundUsers(users))
 	if err != nil {
 		return nil, err
 	}
-	return &Server{hs: hs, users: names}, nil
+	hs, err := session.NewServer(privateKey, credentials(set.Users()), paddingRate)
+	if err != nil {
+		return nil, err
+	}
+	return &Server{hs: hs, users: set}, nil
 }
 
 // ServeWeb serves HTTP connections that fail the handshake with h, as a web
@@ -106,7 +101,15 @@ func (s *Server) Serve(ln net.Listener) error {
 // ServeConn serves the session on c, or hands c to the fallback.
 func (s *Server) ServeConn(c net.Conn) {
 	p := &probe{Conn: c, start: time.Now()}
-	sc, uid, err := s.hs.Handshake(p)
+	sc, user, err := s.hs.Handshake(p)
+	var entry *inbounduser.Entry
+	if err == nil {
+		// Closing c ends the session with all its streams.
+		var release func()
+		if entry, release, err = s.bind(user, c); err == nil {
+			defer release()
+		}
+	}
 	if err != nil {
 		if s.web != nil && isHTTP(p.sent) {
 			c.SetReadDeadline(time.Time{})
@@ -117,18 +120,22 @@ func (s *Server) ServeConn(c net.Conn) {
 		return
 	}
 	p.pass()
-	user := s.users[uid]
 	sess := mux.Server(sc)
 	for {
 		st, err := sess.Accept()
 		if err != nil {
 			return
 		}
-		go s.serveStream(st, user)
+		go s.serveStream(st, entry)
 	}
 }
 
-func (s *Server) serveStream(st *mux.Stream, user string) {
+func (s *Server) serveStream(st *mux.Stream, entry *inbounduser.Entry) {
+	if entry.Revoked() {
+		st.Close()
+		return
+	}
+	user := entry.Name()
 	switch st.Kind() {
 	case mux.KindStream:
 		a := socks5.SplitAddr(st.Addr())
