@@ -29,6 +29,7 @@ type proxyProviderSchema struct {
 	Type          string           `provider:"type"`
 	Path          string           `provider:"path,omitempty"`
 	URL           string           `provider:"url,omitempty"`
+	FallbackURLs  []string         `provider:"fallback-urls,omitempty"`
 	Proxy         string           `provider:"proxy,omitempty"`
 	Interval      int              `provider:"interval,omitempty"`
 	Filter        string           `provider:"filter,omitempty"`
@@ -91,7 +92,13 @@ func ParseProxyProvider(name string, mapping map[string]any, tunnel C.Tunnel) (P
 				return nil, C.Path.ErrNotSafePath(path)
 			}
 		}
-		vehicle = resource.NewHTTPVehicle(schema.URL, path, schema.Proxy, schema.Header, resource.DefaultHttpTimeout, schema.SizeLimit)
+		fallbackURLs, err := resource.ParseFallbackURLs(schema.URL, schema.FallbackURLs)
+		if err != nil {
+			return nil, err
+		}
+		httpVehicle := resource.NewHTTPVehicle(schema.URL, path, schema.Proxy, schema.Header, resource.DefaultHttpTimeout, schema.SizeLimit)
+		httpVehicle.SetFallbackURLs(name, fallbackURLs)
+		vehicle = httpVehicle
 	case "inline":
 		return NewInlineProvider(name, schema.Payload, parser, hc)
 	default:
