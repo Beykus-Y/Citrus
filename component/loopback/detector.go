@@ -69,15 +69,29 @@ func (l *Detector) NewConn(conn C.Conn) C.Conn {
 	if l == nil {
 		return conn
 	}
+	release := l.Track(conn)
+	if release == nil {
+		return conn
+	}
+	return callback.NewCloseCallbackConn(conn, release)
+}
+
+// Track registers conn like NewConn until release is called, for a DIRECT
+// connection that takes the place of another one. release is nil when there
+// is nothing to release.
+func (l *Detector) Track(conn net.Conn) (release func()) {
+	if l == nil {
+		return nil
+	}
 	key := connKey{local: addrPortOf(conn.LocalAddr()), remote: addrPortOf(conn.RemoteAddr())}
 	if !key.local.IsValid() || !key.remote.IsValid() {
-		return conn
+		return nil
 	}
 	l.connMap.Store(key, struct{}{})
 	l.localMap.Compute(key.local, func(n int, _ bool) (int, xsync.ComputeOp) {
 		return n + 1, xsync.UpdateOp
 	})
-	return callback.NewCloseCallbackConn(conn, func() {
+	return func() {
 		l.connMap.Delete(key)
 		l.localMap.Compute(key.local, func(n int, loaded bool) (int, xsync.ComputeOp) {
 			if !loaded || n <= 1 {
@@ -85,7 +99,7 @@ func (l *Detector) NewConn(conn C.Conn) C.Conn {
 			}
 			return n - 1, xsync.UpdateOp
 		})
-	})
+	}
 }
 
 func (l *Detector) NewPacketConn(conn C.PacketConn) C.PacketConn {
