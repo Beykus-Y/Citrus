@@ -79,7 +79,9 @@ func naiveRuntimeUsers(name, protocol string) runtimeUsersProto {
 	}
 }
 
-// writingTunnel sends to the clients until that fails.
+// writingTunnel sends to the clients until that fails, once they have sent
+// something: the client refuses an HTTP/1.1 tunnel, as Chromium does, when data
+// arrives in one read with the response to CONNECT.
 type writingTunnel struct {
 	C.Tunnel
 	started, ended chan struct{}
@@ -88,6 +90,9 @@ type writingTunnel struct {
 func (w writingTunnel) HandleTCPConn(conn net.Conn, _ *C.Metadata) {
 	defer close(w.ended)
 	defer conn.Close()
+	if _, err := conn.Read(make([]byte, 1)); err != nil {
+		return
+	}
 	close(w.started)
 	for {
 		if _, err := conn.Write(make([]byte, 64<<10)); err != nil {
@@ -113,7 +118,7 @@ func TestNaiveRemovedUserNotReading(t *testing.T) {
 			conn, err := out.DialContext(t.Context(), &C.Metadata{NetWork: C.TCP, DstIP: remoteAddr, DstPort: 80})
 			require.NoError(t, err)
 			defer conn.Close()
-			_, _ = conn.Write([]byte("x")) // the request may wait for the first bytes
+			_, _ = conn.Write([]byte("x")) // the request and the tunnel wait for the first bytes
 			select {
 			case <-tunnel.started:
 			case <-time.After(10 * time.Second):
