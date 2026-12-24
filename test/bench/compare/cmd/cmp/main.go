@@ -49,6 +49,8 @@ func main() {
 		err = cmdReport(os.Args[2:])
 	case "gate":
 		err = cmdGate(os.Args[2:])
+	case "revs":
+		err = cmdRevs(os.Args[2:])
 	default:
 		printUsage()
 	}
@@ -59,6 +61,6 @@ func main() {
 }
 
 func printUsage() {
-	fmt.Fprintln(os.Stderr, "usage: cmp gen|sink|measure|report|gate [flags]")
+	fmt.Fprintln(os.Stderr, "usage: cmp gen|sink|measure|report|gate|revs [flags]")
 	os.Exit(2)
 }

@@ -53,9 +53,13 @@ var supports = map[string][]string{
 	"singbox": {"reality", "trojan", "ss2022", "hy2", "tuic", "anytls"}, // no XHTTP in sing-box
 	"mihomo":  serverProtos,
 	"citrus":  serverProtos,
+	"rev":     serverProtos,
 }
 
 func supported(server, proto string) bool {
+	if isRev(server) {
+		server = "rev"
+	}
 	return slices.Contains(supports[server], baseProto(proto))
 }
 
@@ -149,6 +153,19 @@ func serverConfig(m *material, server, proto string) (obj, string) {
 		return xrayServer(m, proto), filepath.Join("xray", proto+".json")
 	case "singbox":
 		return singboxServer(m, proto), filepath.Join("singbox", proto+".json")
+	case "rev":
+		// The revisions of the revision comparison, all the same file: the
+		// config of citrus, and an external controller for the runtime
+		// statistics and the reload. log-level debug at the start mounts
+		// /debug/pprof on it; cmp measure sets the level back to warning.
+		cfg := clashServer(m, proto)
+		cfg["external-controller"] = "0.0.0.0:9090"
+		cfg["secret"] = "bench"
+		// plain HTTP with a secret needs consent; the port is only reachable
+		// on the bench's own Docker network
+		cfg["external-controller-allow-insecure"] = true
+		cfg["log-level"] = "debug"
+		return cfg, filepath.Join("rev", proto+".yaml")
 	default: // mihomo and Citrus read the same config (JSON is valid YAML)
 		return clashServer(m, proto), filepath.Join(server, proto+".yaml")
 	}
@@ -196,6 +213,9 @@ func cmdGen(args []string) error {
 			}
 		}
 		for _, p := range protoOrder {
+			if p == "tun-udp" { // no client: cmd/udpsat
+				continue
+			}
 			name := fmt.Sprintf("client-%s-%s.json", clientFor(p), p)
 			if err := writeJSON(filepath.Join(*redacted, name), clientConfig(&r, p, serverIP, serverPort, 1080)); err != nil {
 				return err
@@ -212,7 +232,7 @@ func cmdGen(args []string) error {
 		return err
 	}
 	for _, p := range serverProtos {
-		for _, s := range servers {
+		for _, s := range append(slices.Clone(servers), "rev") {
 			cfg, name := serverConfig(m, s, p)
 			if cfg == nil {
 				continue
