@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/metacubex/mihomo/adapter"
 	"github.com/metacubex/mihomo/common/atomic"
 	"github.com/metacubex/mihomo/common/regexp2x"
 	"github.com/metacubex/mihomo/common/singledo"
@@ -42,6 +43,7 @@ type HealthCheck struct {
 	singleDo       *singledo.Single[struct{}]
 	timeout        time.Duration
 	checker        Checker
+	transfers      map[string]adapter.TransferTest // by URL, guarded by mu
 }
 
 // Checker runs a health check in place of the test of every proxy, for a
@@ -75,7 +77,49 @@ func (hc *HealthCheck) process() {
 }
 
 func (hc *HealthCheck) setProxies(proxies []C.Proxy) {
+	hc.mu.Lock()
+	for url, test := range hc.transfers {
+		setTransferTest(proxies, url, test)
+	}
+	hc.mu.Unlock()
 	hc.proxies = proxies
+}
+
+// SetTransferTest makes the checks of url also read a body through every
+// proxy, the ones a later provider update brings included.
+func (hc *HealthCheck) SetTransferTest(url string, test adapter.TransferTest) {
+	hc.mu.Lock()
+	defer hc.mu.Unlock()
+	if hc.transfers == nil {
+		hc.transfers = make(map[string]adapter.TransferTest)
+	}
+	if hc.transfers[url].MinBytes < test.MinBytes {
+		hc.transfers[url] = test
+	}
+	setTransferTest(hc.proxies, url, test)
+}
+
+func setTransferTest(proxies []C.Proxy, url string, test adapter.TransferTest) {
+	for _, p := range proxies {
+		if p, ok := p.(interface {
+			SetTransferTest(url string, test adapter.TransferTest)
+		}); ok {
+			p.SetTransferTest(url, test)
+		}
+	}
+}
+
+// URLTest tests p with url for a health check. timeout is the time p itself
+// gets, see adapter.Proxy.URLTestTimeout.
+func URLTest(ctx context.Context, p C.Proxy, timeout time.Duration, url string, expectedStatus utils.IntRanges[uint16]) (uint16, error) {
+	if p, ok := p.(interface {
+		URLTestTimeout(ctx context.Context, timeout time.Duration, url string, expectedStatus utils.IntRanges[uint16]) (uint16, error)
+	}); ok {
+		return p.URLTestTimeout(ctx, timeout, url, expectedStatus)
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return p.URLTest(ctx, url, expectedStatus)
 }
 
 func (hc *HealthCheck) registerHealthCheckTask(url string, expectedStatus utils.IntRanges[uint16], filter string, interval uint) {
@@ -197,10 +241,8 @@ func (hc *HealthCheck) execute(b *errgroup.Group, url, uid string, option *extra
 
 		p := proxy
 		b.Go(func() error {
-			ctx, cancel := context.WithTimeout(hc.ctx, hc.timeout)
-			defer cancel()
 			log.Debugln("Health Checking, proxy: %s, url: %s, id: {%s}", p.Name(), logURL, uid)
-			_, _ = p.URLTest(ctx, url, expectedStatus)
+			_, _ = URLTest(hc.ctx, p, hc.timeout, url, expectedStatus)
 			log.Debugln("Health Checked, proxy: %s, url: %s, alive: %t, delay: %d ms uid: {%s}", p.Name(), logURL, p.AliveForTestUrl(url), p.LastDelayForTestUrl(url), uid)
 			return nil
 		})

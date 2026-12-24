@@ -6,7 +6,9 @@ package adapter
 // then stop forwarding server data after the first tens of kilobytes, so a
 // proxy that passes the delay test can still be unusable.
 //
-// Transfer is the test itself, behind GET /proxies/{name}/transfer.
+// Transfer is the test itself, behind GET /proxies/{name}/transfer. With
+// SetTransferTest it becomes a part of the delay test of one URL, which is how
+// a health check with min-bytes runs it.
 
 import (
 	"context"
@@ -15,6 +17,7 @@ import (
 	"io"
 	"net"
 	"net/url"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -31,6 +34,15 @@ const (
 	// TransferDefaultStall is the longest pause between body reads.
 	TransferDefaultStall = 3 * time.Second
 	TransferMinStall     = 100 * time.Millisecond
+
+	// transferDefaultTimeout is the timeout of a health check that sets none.
+	transferDefaultTimeout = 5 * time.Second
+	// transferSlots is how many transfers of health checks run at once in the
+	// whole core, however many groups and providers are checked: together they
+	// download at most transferSlots bodies at a time.
+	transferSlots = 4
+	// transferMinWindow keeps the HTTP/2 window of a small test usable.
+	transferMinWindow = 16 << 10
 )
 
 // TransferOptions says when a transfer passes.
@@ -161,4 +173,116 @@ func transferMS(d time.Duration) int64 {
 		return ms
 	}
 	return 1
+}
+
+// TransferTest is the transfer that a health check adds to its delay test.
+type TransferTest struct {
+	MinBytes int64
+	Stall    time.Duration
+}
+
+// NewTransferTest checks the min-bytes and stall (ms, 0: the default) of a
+// health check of rawURL with the given timeout (ms, 0: the default). It
+// returns nil when min-bytes is not set.
+func NewTransferTest(rawURL string, minBytes int64, stallMS, timeoutMS int) (*TransferTest, error) {
+	if minBytes == 0 {
+		if stallMS != 0 {
+			return nil, errors.New("stall needs min-bytes")
+		}
+		return nil, nil
+	}
+	if minBytes < 0 || minBytes > TransferMaxBytes {
+		return nil, fmt.Errorf("min-bytes must be 1-%d", TransferMaxBytes)
+	}
+	// The default test URLs answer without a body.
+	if u, err := url.Parse(strings.TrimSpace(rawURL)); err != nil || u.Scheme != "https" || u.Hostname() == "" {
+		return nil, fmt.Errorf("min-bytes needs its own https url, of a file of at least %d bytes", minBytes)
+	}
+	timeout := time.Duration(timeoutMS) * time.Millisecond
+	if timeout <= 0 {
+		timeout = transferDefaultTimeout
+	}
+	stall := time.Duration(stallMS) * time.Millisecond
+	if stallMS == 0 {
+		stall = min(TransferDefaultStall, timeout)
+	} else if stall < TransferMinStall || stall > timeout {
+		return nil, fmt.Errorf("stall must be %d ms to the timeout (%d ms)", TransferMinStall.Milliseconds(), timeout.Milliseconds())
+	}
+	return &TransferTest{MinBytes: minBytes, Stall: stall}, nil
+}
+
+type urlTransfer struct {
+	url    string
+	target *url.URL
+	test   TransferTest
+}
+
+// SetTransferTest makes a transfer a part of every delay test of rawURL
+// through p: the health checks of all groups and providers with that URL and
+// the delay API, so that no test without it can bring a frozen proxy back to
+// life. Of two tests set for one URL the larger stays.
+func (p *Proxy) SetTransferTest(rawURL string, test TransferTest) {
+	rawURL = strings.TrimSpace(rawURL)
+	target, err := url.Parse(rawURL)
+	if err != nil {
+		return
+	}
+	for {
+		old := p.transfers.Load()
+		var list []urlTransfer
+		if old != nil {
+			for _, t := range *old {
+				if t.url != rawURL {
+					list = append(list, t)
+				} else if t.test.MinBytes >= test.MinBytes {
+					return
+				}
+			}
+		}
+		list = append(list, urlTransfer{rawURL, target, test})
+		if p.transfers.CompareAndSwap(old, &list) {
+			return
+		}
+	}
+}
+
+func (p *Proxy) transferFor(rawURL string) *urlTransfer {
+	if list := p.transfers.Load(); list != nil {
+		for i := range *list {
+			if (*list)[i].url == rawURL {
+				return &(*list)[i]
+			}
+		}
+	}
+	return nil
+}
+
+var (
+	transferSem = make(chan struct{}, transferSlots)
+
+	errNoTransferSlot = errors.New("the transfer test did not run: too many others were running")
+)
+
+// run waits for a slot and transfers. A timeout bounds the transfer but not
+// the wait: how long others take says nothing about p.
+func (t *urlTransfer) run(ctx context.Context, timeout time.Duration, p C.Proxy, expected utils.IntRanges[uint16]) error {
+	select {
+	case transferSem <- struct{}{}:
+		defer func() { <-transferSem }()
+	case <-ctx.Done():
+		return errNoTransferSlot
+	}
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	_, err := Transfer(ctx, p, t.target, TransferOptions{
+		Expected: expected,
+		MinBytes: t.test.MinBytes,
+		MaxBytes: t.test.MinBytes,
+		Stall:    t.test.Stall,
+		Window:   int(max(t.test.MinBytes, transferMinWindow)),
+	})
+	return err
 }

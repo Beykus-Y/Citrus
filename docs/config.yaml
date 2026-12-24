@@ -1931,6 +1931,14 @@ proxy-groups:
     # tolerance: 150
     # lazy: true
     # expected-status: 204 # 当健康检查返回状态码与期望值不符时，认为节点不可用
+    # Transfer check, off by default: after the usual test the proxy must also deliver this many bytes (at most 1048576)
+    # of `url`, which finds connections that open and then freeze. `url` must be an https address of a file at least that
+    # large (generate_204 has no body). Every check downloads min-bytes through every live proxy, 4 at a time in the whole
+    # core. The test belongs to the URL: groups with the same `url` share it. Works in every group and in health-check of
+    # proxy-providers.
+    # min-bytes: 65536
+    # stall: 3000 # ms, the longest pause while reading: 100 to `timeout`, default 3000 or `timeout` if that is less
+    # timeout: 5000 # ms, for the usual test and for the transfer each
     url: "https://cp.cloudflare.com/generate_204"
     interval: 300
 
@@ -2064,6 +2072,8 @@ proxy-providers:
       # lazy: true
       url: https://cp.cloudflare.com/generate_204
       # expected-status: 204 # 当健康检查返回状态码与期望值不符时，认为节点不可用
+      # min-bytes: 65536 # transfer check, see the url-test group `auto`; needs its own https url
+      # stall: 3000
     override: # 覆写节点加载时的一些配置项
       skip-cert-verify: true
       name-cert-verify: example.com # 仅修改证书 DNSName 校验目标，不修改 SNI
