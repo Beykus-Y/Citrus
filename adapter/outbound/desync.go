@@ -235,6 +235,20 @@ func (d *Desync) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn,
 	dc := &desyncConn{Conn: desync.WrapConn(c, tcpOpts), socket: c}
 	if tcpOpts.Fake != nil {
 		dc.lastFakeTTL, dc.autoTTL = &d.lastFakeTTL, autoTTL
+		dc.redial = &desyncRedial{
+			name:    d.Name(),
+			changed: make(chan struct{}),
+			track:   d.loopBack.Track,
+			// The address of the first connection, so no name is resolved
+			// again, checked by the same filter.
+			dial: func(ctx context.Context, address string) (net.Conn, net.Conn, error) {
+				c, err := dialer.DialContext(ctx, "tcp", address, opts...)
+				if err != nil {
+					return nil, nil, err
+				}
+				return desync.WrapConn(c, tcpOpts), c, nil
+			},
+		}
 	}
 	return d.loopBack.NewConn(newDesyncConn(dc, d)), nil
 }
@@ -839,7 +853,8 @@ func newDesync(option DesyncOption, caps desync.Capabilities) (*Desync, error) {
 // not just the ClientHello: the native fake may still own the socket after
 // the hello was accepted, and an extra copy of the upload is cheap next to a
 // bypass. Reads are untouched by desync, so the reader is replaceable and the
-// relay reads the socket directly (splice of the download on Linux).
+// relay reads the socket directly (splice of the download on Linux), with a fake
+// once the ClientHello was sent (see desyncRedial).
 type desyncConn struct {
 	net.Conn          // *desync.Conn
 	socket   net.Conn // the dialed socket, for reading only
@@ -850,6 +865,10 @@ type desyncConn struct {
 	autoTTL     bool
 	reported    atomic.Bool
 	written     atomic.Bool
+
+	// With a fake: replaces Conn and socket once, see desyncRedial. Use
+	// current() to read them.
+	redial *desyncRedial
 }
 
 func newDesyncConn(dc *desyncConn, a C.ProxyAdapter) C.Conn {
@@ -861,7 +880,13 @@ func newDesyncConn(dc *desyncConn, a C.ProxyAdapter) C.Conn {
 }
 
 func (c *desyncConn) Write(p []byte) (int, error) {
-	n, err := c.Conn.Write(p)
+	var n int
+	var err error
+	if c.redial != nil && len(p) > 0 && !c.redial.settled.Load() {
+		n, err = c.writeRedial(p)
+	} else {
+		n, err = c.Conn.Write(p)
+	}
 	if c.lastFakeTTL != nil && len(p) > 0 && !c.reported.Load() {
 		c.reportFake(p)
 	}
@@ -873,7 +898,8 @@ func (c *desyncConn) Write(p []byte) (int, error) {
 // the hop limit recording that auto-ttl enabled is turned off then, as the
 // transformer does once it read the value.
 func (c *desyncConn) reportFake(p []byte) {
-	if tc, ok := c.Conn.(*desync.Conn); ok {
+	conn, socket := c.current()
+	if tc, ok := conn.(*desync.Conn); ok {
 		if ttl, auto := tc.FakeTTL(); ttl != 0 {
 			v := int32(ttl)
 			if auto {
@@ -887,24 +913,32 @@ func (c *desyncConn) reportFake(p []byte) {
 	if !c.written.Swap(true) && p[0] != 0x16 {
 		c.reported.Store(true)
 		if c.autoTTL {
-			desyncStopHopRecording(c.socket)
+			desyncStopHopRecording(socket)
 		}
 	}
 }
 
 // UpstreamReader implements network.WithUpstreamReader
-func (c *desyncConn) UpstreamReader() any { return c.socket }
+func (c *desyncConn) UpstreamReader() any {
+	_, socket := c.current()
+	return socket
+}
 
-// ReaderReplaceable implements network.ReaderWithUpstream
-func (c *desyncConn) ReaderReplaceable() bool { return true }
+func (c *desyncConn) Read(p []byte) (int, error) {
+	if c.redial == nil || c.redial.settled.Load() {
+		return c.Conn.Read(p)
+	}
+	return c.readRedial(p)
+}
 
 // CloseWrite half-closes the socket. A ClientHello still being assembled at
 // that point is incomplete and is dropped, as it would be on Close.
 func (c *desyncConn) CloseWrite() error {
-	if cw, ok := c.socket.(interface{ CloseWrite() error }); ok {
+	_, socket := c.current()
+	if cw, ok := socket.(interface{ CloseWrite() error }); ok {
 		return cw.CloseWrite()
 	}
-	return c.Conn.Close()
+	return c.Close()
 }
 
 // desyncPacketConn hides the *desync.PacketConn (and the socket under it)
