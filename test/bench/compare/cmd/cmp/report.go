@@ -92,6 +92,62 @@ var metrics = []metric{
 	{"lat_ttfb_p50", "New connection TTFB during the bulk download, p50", "ms", "%.2f", latM(func(l *latResult) float64 { return l.LoadTTFBp50 })},
 	{"lat_ttfb_p99", "New connection TTFB during the bulk download, p99", "ms", "%.2f", latM(func(l *latResult) float64 { return l.LoadTTFBp99 })},
 	{"lat_bulk_mbps", "Bulk download alongside the latency probe", "MB/s", "%.0f", latM(func(l *latResult) float64 { return l.LoadMBps })},
+	// The metrics below come from the revision comparison only (revs.go).
+	{"hs_ttfb_p95", "Time to first byte, p95 (handshake phase)", "ms", "%.1f", hsM(false, func(h *hsResult) float64 { return h.TTFBp95 })},
+	{"hs_alloc_kb", "Heap allocated per new connection", "KiB", "%.1f", hsM(false, perConn(func(u *runtimeUse) float64 { return float64(u.AllocBytes) / 1024 }))},
+	{"hs_allocs", "Heap allocations per new connection", "allocs", "%.0f", hsM(false, perConn(func(u *runtimeUse) float64 { return float64(u.Allocs) }))},
+	{"hs_gc_share", "Share of the server's CPU time spent in the GC, handshake phase", "%", "%.1f", hsM(false, gcShareHS)},
+	{"hsc_rate", "New connections per second, high concurrency", "conn/s", "%.0f", hsM(true, func(h *hsResult) float64 { return h.Rate })},
+	{"hsc_ttfb_p50", "Time to first byte, p50, high concurrency", "ms", "%.1f", hsM(true, func(h *hsResult) float64 { return h.TTFBp50 })},
+	{"hsc_ttfb_p95", "Time to first byte, p95, high concurrency", "ms", "%.1f", hsM(true, func(h *hsResult) float64 { return h.TTFBp95 })},
+	{"hsc_ttfb_p99", "Time to first byte, p99, high concurrency", "ms", "%.1f", hsM(true, func(h *hsResult) float64 { return h.TTFBp99 })},
+	{"hsc_cpu_ms", "Server CPU per new connection, high concurrency", "CPU ms", "%.3f", hsM(true, func(h *hsResult) float64 { return h.CPUmsPerConn })},
+	{"dl32_alloc_gb", "Heap allocated per GB, download 32 streams", "MiB/GB", "%.1f", bulkRT("dl32", func(u *runtimeUse) float64 { return float64(u.AllocBytes) / (1 << 20) })},
+	{"ul32_alloc_gb", "Heap allocated per GB, upload 32 streams", "MiB/GB", "%.1f", bulkRT("ul32", func(u *runtimeUse) float64 { return float64(u.AllocBytes) / (1 << 20) })},
+	{"dl32_allocs_gb", "Heap allocations per GB, download 32 streams", "allocs/GB", "%.0f", bulkRT("dl32", func(u *runtimeUse) float64 { return float64(u.Allocs) })},
+	{"ul32_allocs_gb", "Heap allocations per GB, upload 32 streams", "allocs/GB", "%.0f", bulkRT("ul32", func(u *runtimeUse) float64 { return float64(u.Allocs) })},
+	{"dl32_gcs_gb", "GC cycles per GB, download 32 streams", "GCs/GB", "%.2f", bulkRT("dl32", func(u *runtimeUse) float64 { return float64(u.GCs) })},
+	{"dl32_gc_ms_gb", "GC stop-the-world time per GB, download 32 streams", "ms/GB", "%.3f", bulkRT("dl32", func(u *runtimeUse) float64 { return u.GCPauseMs })},
+	{"ul32_gc_ms_gb", "GC stop-the-world time per GB, upload 32 streams", "ms/GB", "%.3f", bulkRT("ul32", func(u *runtimeUse) float64 { return u.GCPauseMs })},
+	{"mem1k_go", "Goroutines per idle tunnel, 1000 tunnels", "", "%.2f", memPer(0, func(m *memResult, p memPoint) (int, int) { return p.Goroutines, m.BaseGoroutines })},
+	{"mem1k_fd", "File descriptors per idle tunnel, 1000 tunnels", "", "%.2f", memPer(0, func(m *memResult, p memPoint) (int, int) { return p.FDs, m.BaseFDs })},
+	{"mem5k_go", "Goroutines per idle tunnel, 5000 tunnels", "", "%.2f", memPer(1, func(m *memResult, p memPoint) (int, int) { return p.Goroutines, m.BaseGoroutines })},
+	{"mem5k_fd", "File descriptors per idle tunnel, 5000 tunnels", "", "%.2f", memPer(1, func(m *memResult, p memPoint) (int, int) { return p.FDs, m.BaseFDs })},
+	{"mem_after_rss", "Server RSS after the idle tunnels were closed", "MiB", "%.1f", afterM(func(m *memResult) float64 { return float64(m.AfterCloseRSS) / (1 << 20) })},
+	{"mem_after_go", "Goroutines after the idle tunnels were closed", "", "%.0f", afterM(func(m *memResult) float64 { return float64(m.AfterGoroutines) })},
+	{"mem_after_fd", "File descriptors after the idle tunnels were closed", "", "%.0f", afterM(func(m *memResult) float64 { return float64(m.AfterCloseFDs) })},
+	{"lat_idle_p95", "Echo RTT on an idle server, p95", "ms", "%.2f", latM(func(l *latResult) float64 { return l.IdleRTTp95 })},
+	{"lat_load_p95", "Echo RTT during an 8-stream bulk download, p95", "ms", "%.2f", latM(func(l *latResult) float64 { return l.LoadRTTp95 })},
+	{"lat_ttfb_p95", "New connection TTFB during the bulk download, p95", "ms", "%.2f", latM(func(l *latResult) float64 { return l.LoadTTFBp95 })},
+	{"cold_p50", "First connection of a new client, TTFB p50", "ms", "%.2f", func(r *result) (float64, bool) {
+		if r.Cold == nil || len(r.Cold.Cold) == 0 {
+			return 0, false
+		}
+		return r.Cold.ColdP50, true
+	}},
+	{"warm_p50", "Next connections of that client, TTFB p50", "ms", "%.2f", func(r *result) (float64, bool) {
+		if r.Cold == nil || len(r.Cold.Warm) == 0 {
+			return 0, false
+		}
+		return r.Cold.WarmP50, true
+	}},
+	{"reload_ms", "Reload of the configuration (the API call)", "ms", "%.1f", lifeM(func(l *lifeResult) float64 { return l.ReloadMs })},
+	{"reload_ready_ms", "Reload until a new connection works", "ms", "%.1f", lifeM(func(l *lifeResult) float64 { return l.ReadyMs })},
+	{"shutdown_ms", "SIGTERM until the process is gone, idle tunnels open", "ms", "%.1f", lifeM(func(l *lifeResult) float64 { return l.ShutdownMs })},
+	{"udp_peak_fds", "UDP burst: most open file descriptors", "", "%.0f", udpM(func(u *udpResult) float64 { return float64(u.PeakFDs) })},
+	{"udp_peak_go", "UDP burst: most goroutines", "", "%.0f", udpM(func(u *udpResult) float64 { return float64(u.PeakGo) })},
+	{"udp_peak_rss", "UDP burst: largest RSS", "MiB", "%.1f", udpM(func(u *udpResult) float64 { return float64(u.PeakRSS) / (1 << 20) })},
+	{"udp_sessions", "UDP burst: open sessions at its end", "", "%.0f", udpM(func(u *udpResult) float64 { return float64(u.EndSessions) })},
+	{"udp_delivered", "UDP burst: new sessions that got their answer", "%", "%.2f", udpM(func(u *udpResult) float64 { return u.Delivered * 100 })},
+	{"udp_new_p50", "UDP burst: first round trip of a session, p50", "ms", "%.2f", udpM(func(u *udpResult) float64 { return u.NewP50 })},
+	{"udp_new_p99", "UDP burst: first round trip of a session, p99", "ms", "%.2f", udpM(func(u *udpResult) float64 { return u.NewP99 })},
+	{"udp_active_ok", "UDP burst: datagrams answered on the sessions active all along", "%", "%.2f", udpM(func(u *udpResult) float64 { return (1 - u.ActiveLoss) * 100 })},
+	{"udp_active_p99", "UDP burst: round trip on the sessions active all along, p99", "ms", "%.2f", udpM(func(u *udpResult) float64 { return u.ActiveP99 })},
+	{"udp_alloc_kb", "UDP burst: heap allocated per session", "KiB", "%.1f", udpM(func(u *udpResult) float64 { return float64(u.BurstAlloc) / 1024 / float64(max(1, u.Sources)) })},
+	{"udp_drain_ms", "UDP: closing every session until its socket is gone", "ms", "%.0f", udpM(func(u *udpResult) float64 { return u.DrainMs })},
+	{"udp_pps", "UDP, 1200-byte datagrams both ways: round trips", "/s", "%.0f", udpM(func(u *udpResult) float64 { return u.SteadyPPS })},
+	{"udp_cpu_us", "UDP, 1200-byte datagrams both ways: CPU per round trip", "us", "%.2f", udpM(func(u *udpResult) float64 { return u.SteadyCPUUs })},
+	{"udp_steady_alloc", "UDP, 1200-byte datagrams both ways: heap allocated per round trip", "B", "%.0f", udpM(func(u *udpResult) float64 { return u.SteadyAlloc })},
 	{"client_util_max", "Highest client-container CPU use in any window (bottleneck check)", "%", "%.0f", func(r *result) (float64, bool) {
 		m := 0.0
 		for _, b := range r.Bulk {
@@ -114,6 +170,83 @@ var shortTitle = map[string]string{
 	"mem5k_rss": "RSS per tunnel @5000", "mem_slope": "RSS per added tunnel 1000→5000", "mem5k_cg": "cgroup memory per tunnel @5000", "mem5k_total": "RSS @5000",
 	"lat_idle_p50": "echo RTT idle p50", "lat_load_p50": "echo RTT under load p50", "lat_load_p99": "echo RTT under load p99",
 	"lat_ttfb_p50": "new conn TTFB under load p50", "lat_bulk_mbps": "bulk alongside",
+}
+
+func hsM(high bool, f func(*hsResult) float64) func(*result) (float64, bool) {
+	return func(r *result) (float64, bool) {
+		h := r.Handshake
+		if high {
+			h = r.HandshakeHigh
+		}
+		if h == nil || h.Conns == 0 {
+			return 0, false
+		}
+		v := f(h)
+		return v, v >= 0 // negative: not recorded
+	}
+}
+
+// perConn: per connection of a handshake window with runtime statistics.
+func perConn(f func(*runtimeUse) float64) func(*hsResult) float64 {
+	return func(h *hsResult) float64 {
+		if h.Runtime == nil {
+			return -1
+		}
+		return f(h.Runtime) / float64(h.Conns)
+	}
+}
+
+func gcShareHS(h *hsResult) float64 {
+	if h.Runtime == nil || h.ServerCPUSec <= 0 {
+		return -1
+	}
+	return h.Runtime.GCCPUSec / h.ServerCPUSec * 100
+}
+
+// bulkRT: per 10^9 bytes of a bulk window with runtime statistics.
+func bulkRT(name string, f func(*runtimeUse) float64) func(*result) (float64, bool) {
+	return func(r *result) (float64, bool) {
+		b, ok := r.Bulk[name]
+		if !ok || b.Bytes == 0 || b.Runtime == nil {
+			return 0, false
+		}
+		return f(b.Runtime) / (float64(b.Bytes) / 1e9), true
+	}
+}
+
+// memPer: a count per tunnel at an idle level, less the count before the
+// first one (f returns both).
+func memPer(i int, f func(*memResult, memPoint) (n, base int)) func(*result) (float64, bool) {
+	return func(r *result) (float64, bool) {
+		if r.Memory == nil || len(r.Memory.Points) <= i || !full(r.Memory.Points[i]) {
+			return 0, false
+		}
+		n, base := f(r.Memory, r.Memory.Points[i])
+		if n == 0 {
+			return 0, false
+		}
+		return float64(n-base) / float64(r.Memory.Points[i].Reached), true
+	}
+}
+
+func afterM(f func(*memResult) float64) func(*result) (float64, bool) {
+	return func(r *result) (float64, bool) {
+		if r.Memory == nil {
+			return 0, false
+		}
+		v := f(r.Memory)
+		return v, v > 0
+	}
+}
+
+func lifeM(f func(*lifeResult) float64) func(*result) (float64, bool) {
+	return func(r *result) (float64, bool) {
+		if r.Life == nil {
+			return 0, false
+		}
+		v := f(r.Life)
+		return v, v > 0 // 0: it failed
+	}
 }
 
 func memM(i int, cg bool) func(*result) (float64, bool) {
@@ -141,7 +274,7 @@ func latM(f func(*latResult) float64) func(*result) (float64, bool) {
 	}
 }
 
-var protoOrder = []string{"reality", "reality-x25519", "reality-tlsin", "xhttp", "trojan", "ss2022", "hy2", "tuic", "anytls"}
+var protoOrder = []string{"reality", "reality-x25519", "reality-tlsin", "xhttp", "trojan", "ss2022", "hy2", "tuic", "anytls", "tun-udp"}
 
 // higherBetter: +1 when a larger value is better, -1 when a smaller one is,
 // 0 for the bookkeeping metrics (no winner).
@@ -149,7 +282,8 @@ func higherBetter(key string) int {
 	switch {
 	case key == "client_util_max":
 		return 0
-	case strings.HasSuffix(key, "_mbps"), key == "hs_rate":
+	case strings.HasSuffix(key, "_mbps"), key == "hs_rate", key == "hsc_rate",
+		key == "udp_delivered", key == "udp_active_ok", key == "udp_pps":
 		return 1
 	}
 	return -1

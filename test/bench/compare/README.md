@@ -66,6 +66,80 @@ apart from the reference numbers. Example:
 then `go tool pprof -top /tmp/prof/pprof/citrus-trojan-handshake-cpu.pb.gz`
 (or `-sample_index=alloc_space` on `...-handshake-allocs.pb.gz`).
 
+## Comparing Citrus revisions
+
+```sh
+REVS="A=f10af0ca B=45f4c11d C=HEAD" OUT=/tmp/abc test/bench/compare/run.sh
+```
+
+builds every `label=commit` (any git revision, two or more, labels of your
+choice) from `git archive` with the release flags and runs them against each
+other instead of the four cores: the same config file, client, sink, cpusets and
+memory limit for all, a fresh container per run, and in every repetition one run
+of each revision right after the other, in rotating order. Name the same commit
+twice (`B=45f4c11d B2=45f4c11d`) to see what the setup reports for no change at
+all: that is its noise.
+
+Every run keeps its `runs/rev-<label>-<proto>-rep<N>.json`, a failed one with an
+`error`; a session refuses an `OUT` that already has results. `REP_FROM` adds
+repetitions to it, `ONLY` repeats the runs it names and moves their first results
+to `replaced/`, which the report lists. `cmp revs` (run at the end, or by hand:
+`cmp revs -dir OUT -pairs "A:B B:C A:C"`) writes `revs.md`, `revs.csv` and
+`revs.json`:
+
+- the failed runs, failed connections and anomalies, before any number;
+- per metric the change, the geometric mean of candidate/reference over the
+  repetitions paired by number, with its 95% confidence interval (paired t on
+  the logarithms; at least 3 pairs, more for anything small);
+- a verdict: `FAIL (no value)` (in some repetition the candidate has no value, or
+  no throughput, where the reference has one), `REGRESSION` (the whole interval is
+  worse by more than `-margin`, 10%), `worse`, `better`, `no change` (the interval
+  has zero and stays within the margin), `inconclusive` (it has zero and reaches
+  past the margin: more repetitions are needed, this is not a pass);
+- `*` where a change also stands after the correction for the number of metrics
+  (Benjamini-Hochberg, q < 0.05). With a few hundred metrics and none changed,
+  about one in twenty shows a "change" without it.
+
+`cmp revs -gate B:C` exits with an error when the candidate has a regression, a
+failed run or no value; `-strict` also when anything is inconclusive.
+
+The intervals cover the variation between the repetitions of one session, not
+another machine, kernel or day.
+
+Defaults with `REVS`: `REPS=8`, `PROTOS="reality xhttp trojan ss2022 hy2
+tun-udp"`, all the phases below and these:
+
+- `hsc`: the `hs` phase with 1024 clients (`HS_HIGH`; `HS_WORKERS` for `hs`).
+- `cold`: 10 times (`COLD_CLIENTS`) a new client process, the time to first byte
+  of its first connection and of the next five. On the TCP protocols those still
+  make a handshake each, on XHTTP and Hysteria2 they are new streams.
+- `life`: with 200 idle tunnels open, `PUT /configs?force=true` (how long it
+  takes, how long until a new connection works, how many tunnels survive), then
+  SIGTERM until the process is gone.
+
+The servers get an external controller, from which `cmp measure` reads
+`runtime.MemStats` and the goroutine count: allocations and GC pauses per GB and
+per connection, goroutines per tunnel. File descriptors come from `/proc`. It
+is on for every revision alike; do not compare these numbers with the four-core
+runs, which have none.
+
+`tun-udp` is not a server: `test/bench/cmd/udpsat`, compiled inside each
+revision, gives the tunnel datagrams with inbound type TUN (no TUN device, no IP
+stack) from 20000 sources (`UDP_SOURCES`) at 10000 new ones per second
+(`UDP_RATE`), each a session with a DIRECT socket, next to 200 sessions that
+stay active. It records the most descriptors, goroutines and RSS, the first round
+trip of the new sessions, loss and round trip of the active ones, how long closing
+all of them takes, and then the rate and the CPU per round trip of 1200-byte
+datagrams on 1000 sessions.
+
+A slow or lossy network: `NETEM="delay 40ms 5ms loss 1%"` puts `tc netem` with
+these arguments on each direction between the client and the server (not on the
+server's side to the sink), inside the containers. TCP then sends one segment per
+packet, so that a loss takes one segment. With loss one TCP stream carries well
+under 1 MB/s and the fixed-rate phase cannot reach its rate: use `PHASES=hs,bulk,lat,cold` there. The QUIC protocols may still hand the
+kernel several datagrams at once, and netem loses them together: their loss is
+burstier than the number says.
+
 ## Layout
 
 ```
@@ -197,7 +271,7 @@ values.
   physical cores: Hyper-V may move a vCPU between P- and E-cores of a hybrid
   CPU. The rotation of the server order and the repetitions are there for that;
   read differences within the min–max spread as noise.
-- Everything is on one host bridge: no latency, no loss. CPU per GB, CPU per
+- Everything is on one host bridge: no latency, no loss (but see `NETEM`). CPU per GB, CPU per
   connection and memory per tunnel carry over to real nodes better than MB/s.
   For the QUIC protocols this matters most: without loss, congestion control
   barely acts, and one QUIC connection is served by about one core on each

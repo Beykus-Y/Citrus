@@ -53,6 +53,9 @@ func cmdSink(args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := serveUDPEcho(); err != nil {
+		return err
+	}
 	go serve(tcpLn, func(c net.Conn) { handleSink(c, false) })
 	go serve(tlsLn, handleSinkTLS)
 	go serve(targetLn, func(c net.Conn) {

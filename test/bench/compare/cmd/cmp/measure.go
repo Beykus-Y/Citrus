@@ -37,10 +37,14 @@ type measureOpts struct {
 	settle        time.Duration // memory phase: wait before each reading
 	hsWorkers     int
 	fixedRate     int64 // bytes/s for the fixed-rate CPU phase
+	hsHigh        int   // clients of the high-concurrency connection phase (hsc)
+	coldClients   int   // client starts in the cold phase
+	lifeTunnels   int   // idle tunnels open during the reload and the shutdown
 	phases        map[string]bool
-	pprof         string // mihomo/Citrus external controller (log-level debug at start) to profile, or ""
+	api           string // mihomo/Citrus external controller (log-level debug at start), or ""
+	apiSecret     string
+	pprof         bool // save profiles through it
 	pprofDir      string
-	pprofSecret   string
 }
 
 // --- results -------------------------------------------------------------------
@@ -67,7 +71,8 @@ type bulkResult struct {
 	// is the number of tunnels of the phase seen in the log, UpDirect those
 	// whose upload switched to direct copy, DownDirect those whose download
 	// did (the server's padding command).
-	Vision *visionCount `json:"vision,omitempty"`
+	Vision  *visionCount `json:"vision,omitempty"`
+	Runtime *runtimeUse  `json:"runtime,omitempty"`
 }
 
 type hsResult struct {
@@ -77,11 +82,13 @@ type hsResult struct {
 	RateFirstHalf  float64 `json:"rate_first_half"`
 	RateSecondHalf float64 `json:"rate_second_half"`
 	TTFBp50        float64 `json:"ttfb_p50_ms"`
+	TTFBp95        float64 `json:"ttfb_p95_ms"`
 	TTFBp99        float64 `json:"ttfb_p99_ms"`
 	CPUmsPerConn   float64 `json:"server_cpu_ms_per_conn"`
 	usage
-	Errors     int    `json:"errors"`
-	FirstError string `json:"first_error,omitempty"`
+	Errors     int         `json:"errors"`
+	FirstError string      `json:"first_error,omitempty"`
+	Runtime    *runtimeUse `json:"runtime,omitempty"`
 }
 
 type memPoint struct {
@@ -94,6 +101,8 @@ type memPoint struct {
 	Sock       uint64  `json:"cgroup_sock"`
 	RSSPerConn float64 `json:"rss_per_conn"`
 	MemPerConn float64 `json:"cgroup_mem_per_conn"`
+	FDs        int     `json:"fds"`
+	Goroutines int     `json:"goroutines,omitempty"` // with an external controller only
 	Errors     int     `json:"errors"`
 	FirstError string  `json:"first_error,omitempty"`
 }
@@ -103,14 +112,23 @@ type memResult struct {
 	BaseMemCurrent uint64     `json:"base_cgroup_memory_current"`
 	Points         []memPoint `json:"points"`
 	AfterCloseRSS  uint64     `json:"after_close_rss"`
+	// Left over from the tunnels after they were closed: a leak, or slow
+	// cleanup, shows as more than the base.
+	BaseFDs         int `json:"base_fds"`
+	AfterCloseFDs   int `json:"after_close_fds"`
+	BaseGoroutines  int `json:"base_goroutines,omitempty"`
+	AfterGoroutines int `json:"after_close_goroutines,omitempty"`
 }
 
 type latResult struct {
 	IdleRTTp50  float64 `json:"idle_rtt_p50_ms"`
+	IdleRTTp95  float64 `json:"idle_rtt_p95_ms"`
 	IdleRTTp99  float64 `json:"idle_rtt_p99_ms"`
 	LoadRTTp50  float64 `json:"load_rtt_p50_ms"`
+	LoadRTTp95  float64 `json:"load_rtt_p95_ms"`
 	LoadRTTp99  float64 `json:"load_rtt_p99_ms"`
 	LoadTTFBp50 float64 `json:"load_new_conn_ttfb_p50_ms"`
+	LoadTTFBp95 float64 `json:"load_new_conn_ttfb_p95_ms"`
 	LoadTTFBp99 float64 `json:"load_new_conn_ttfb_p99_ms"`
 	LoadMBps    float64 `json:"load_bulk_mbps"`
 	BulkStreams int     `json:"bulk_streams"`
@@ -121,21 +139,26 @@ type latResult struct {
 }
 
 type result struct {
-	Server     string                 `json:"server"`
-	Proto      string                 `json:"proto"`
-	Rep        int                    `json:"rep"`
-	Start      time.Time              `json:"start"`
-	KeyShare   string                 `json:"keyshare,omitempty"`
-	Memory     *memResult             `json:"memory,omitempty"`
-	Handshake  *hsResult              `json:"handshake,omitempty"`
-	Bulk       map[string]*bulkResult `json:"bulk,omitempty"`
-	Latency    *latResult             `json:"latency,omitempty"`
-	RSSStart   uint64                 `json:"rss_start"`
-	RSSEnd     uint64                 `json:"rss_end"`
-	ServerCPUs int                    `json:"server_cpus"`
-	ClientCPUs int                    `json:"client_cpus"`
-	Anomalies  []string               `json:"anomalies,omitempty"`
-	Seconds    float64                `json:"seconds"`
+	Server    string                 `json:"server"`
+	Proto     string                 `json:"proto"`
+	Rep       int                    `json:"rep"`
+	Start     time.Time              `json:"start"`
+	KeyShare  string                 `json:"keyshare,omitempty"`
+	Memory    *memResult             `json:"memory,omitempty"`
+	Handshake *hsResult              `json:"handshake,omitempty"`
+	Bulk      map[string]*bulkResult `json:"bulk,omitempty"`
+	Latency   *latResult             `json:"latency,omitempty"`
+	// revision comparison only
+	HandshakeHigh *hsResult   `json:"handshake_high,omitempty"`
+	Cold          *coldResult `json:"cold,omitempty"`
+	Life          *lifeResult `json:"life,omitempty"`
+	UDP           *udpResult  `json:"udp,omitempty"` // tun-udp, written by cmd/udpsat
+	RSSStart      uint64      `json:"rss_start"`
+	RSSEnd        uint64      `json:"rss_end"`
+	ServerCPUs    int         `json:"server_cpus"`
+	ClientCPUs    int         `json:"client_cpus"`
+	Anomalies     []string    `json:"anomalies,omitempty"`
+	Seconds       float64     `json:"seconds"`
 	// Error says why the run has no (or not all) results. A run that fails
 	// still writes its file, so that the reports show it.
 	Error string `json:"error,omitempty"`
@@ -162,17 +185,24 @@ func cmdMeasure(args []string) error {
 	idle := fs.String("idle", "1000,5000", "idle tunnel levels")
 	fs.DurationVar(&o.settle, "settle", 5*time.Second, "memory phase: wait before each reading")
 	fs.IntVar(&o.hsWorkers, "hs-workers", 128, "concurrent clients in the handshake phase")
-	fs.StringVar(&o.pprof, "pprof", "", "external controller URL of a mihomo/Citrus server started with log-level debug: "+
-		"the log level is set to warning, then a CPU profile is taken in every handshake and bulk window")
+	fs.IntVar(&o.hsHigh, "hs-high", 1024, "concurrent clients in the high-concurrency connection phase (hsc)")
+	fs.IntVar(&o.coldClients, "cold-clients", 10, "client starts in the cold phase")
+	fs.IntVar(&o.lifeTunnels, "life-tunnels", 200, "idle tunnels open during the reload and the shutdown (life)")
+	fs.StringVar(&o.api, "api", "", "external controller URL of a mihomo/Citrus server started with log-level debug: "+
+		"the log level is set to warning, then allocations, GC and goroutines are read from it")
+	fs.BoolVar(&o.pprof, "pprof", false, "with -api: save a CPU and an allocation profile of every handshake and bulk window")
 	fs.StringVar(&o.pprofDir, "pprof-dir", "/results/pprof", "where the profiles go")
-	fs.StringVar(&o.pprofSecret, "pprof-secret", "", "secret of the external controller")
+	fs.StringVar(&o.apiSecret, "api-secret", "", "secret of the external controller")
 	rate := fs.Float64("rate-mbit", 500, "fixed rate for the CPU efficiency phase, Mbit/s")
 	fs.StringVar(&fpDefault, "fp", fpDefault, "client uTLS fingerprint of the REALITY runs other than reality-x25519")
-	phases := fs.String("phases", "", "comma list: mem,hs,bulk,fixed,lat (default by proto)")
+	phases := fs.String("phases", "", "comma list: mem,hs,bulk,fixed,lat (default by proto), and hsc,cold,life (life needs -api)")
 	fs.Parse(args)
 
 	if o.out == "" || o.server == "" || o.proto == "" {
 		return fmt.Errorf("-out, -server and -proto are required")
+	}
+	if o.pprof && o.api == "" {
+		return fmt.Errorf("-pprof needs -api")
 	}
 	o.serverCG, o.clientCG, o.sinkCG = cgroup{*scg}, cgroup{*ccg}, cgroup{*kcg}
 	o.fixedRate = int64(*rate * 1e6 / 8)
@@ -216,6 +246,10 @@ type runner struct {
 	o   measureOpts
 	d   *dialer
 	res *result
+
+	// for the clients the cold phase starts
+	m     *material
+	roots *x509.CertPool
 }
 
 func (r *runner) anomaly(f string, a ...any) {
@@ -265,24 +299,17 @@ func measure(o measureOpts) (*result, error) {
 		roots = x509.NewCertPool()
 		roots.AppendCertsFromPEM([]byte(m.CertPEM))
 	}
-	r := &runner{o: o, d: newDialer(socksPort, roots), res: res}
+	r := &runner{o: o, d: newDialer(socksPort, roots), res: res, m: &m, roots: roots}
 
 	// End to end check: mihomo and Citrus open the listener before the tunnel
 	// runs, and drop connections in between.
 	if err := r.ready(readyTimeout); err != nil {
 		return res, err
 	}
-	if o.pprof != "" {
+	if o.api != "" {
 		// debug enables /debug/pprof at start; the logging itself is turned down again
-		req, _ := http.NewRequest(http.MethodPatch, o.pprof+"/configs", strings.NewReader(`{"log-level":"warning"}`))
-		req.Header.Set("Authorization", "Bearer "+o.pprofSecret)
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			return res, fmt.Errorf("pprof: %w", err)
-		}
-		resp.Body.Close()
-		if resp.StatusCode/100 != 2 {
-			return res, fmt.Errorf("pprof: PATCH /configs: %s", resp.Status)
+		if err := r.api().call(http.MethodPatch, "/configs", `{"log-level":"warning"}`); err != nil {
+			return res, fmt.Errorf("external controller: %w", err)
 		}
 	}
 	r.warmup()
@@ -294,7 +321,11 @@ func measure(o measureOpts) (*result, error) {
 	}
 	if o.phases["hs"] {
 		fmt.Fprintln(os.Stderr, "  handshake")
-		res.Handshake = r.handshake()
+		res.Handshake = r.handshake("handshake", o.hsWorkers)
+	}
+	if o.phases["hsc"] {
+		fmt.Fprintln(os.Stderr, "  handshake, high concurrency")
+		res.HandshakeHigh = r.handshake("handshake-high", o.hsHigh)
 	}
 	res.Bulk = map[string]*bulkResult{}
 	if o.phases["bulk"] {
@@ -316,10 +347,18 @@ func measure(o measureOpts) (*result, error) {
 		fmt.Fprintln(os.Stderr, "  latency")
 		res.Latency = r.latency()
 	}
+	if o.phases["cold"] {
+		fmt.Fprintln(os.Stderr, "  cold and warm connections")
+		res.Cold = r.cold(o.coldClients)
+	}
 	res.RSSEnd = o.serverCG.rss()
 	if len(o.serverCG.pids()) == 0 && o.serverCG.dir != "" {
 		r.anomaly("server process gone at the end of the run")
 		res.Error = "the server process was gone at the end of the run"
+	}
+	if o.phases["life"] && res.Error == "" {
+		fmt.Fprintln(os.Stderr, "  reload and shutdown")
+		res.Life = r.life(o.lifeTunnels)
 	}
 	res.Seconds = time.Since(t0).Seconds()
 	r.checkBottlenecks()
@@ -506,7 +545,7 @@ func (r *runner) usage(a, b snap) usage {
 // server over the window (-pprof) and returns a func that waits for them to
 // be saved.
 func (r *runner) profile(name string) func() {
-	if r.o.pprof == "" {
+	if !r.o.pprof {
 		return func() {}
 	}
 	var wg sync.WaitGroup
@@ -518,19 +557,12 @@ func (r *runner) profile(name string) func() {
 			if kind != "cpu" {
 				path = kind
 			}
-			url := fmt.Sprintf("%s/debug/pprof/%s?seconds=%d", r.o.pprof, path, int(r.o.dur.Seconds()))
-			req, _ := http.NewRequest(http.MethodGet, url, nil)
-			req.Header.Set("Authorization", "Bearer "+r.o.pprofSecret)
-			resp, err := http.DefaultClient.Do(req)
+			resp, err := r.api().do(http.MethodGet, fmt.Sprintf("/debug/pprof/%s?seconds=%d", path, int(r.o.dur.Seconds())), "")
 			if err != nil {
 				r.anomaly("pprof %s %s: %v", name, kind, err)
 				return
 			}
 			defer resp.Body.Close()
-			if resp.StatusCode != http.StatusOK {
-				r.anomaly("pprof %s %s: %s", name, kind, resp.Status)
-				return
-			}
 			os.MkdirAll(r.o.pprofDir, 0o755)
 			f, err := os.Create(filepath.Join(r.o.pprofDir, fmt.Sprintf("%s-%s-%s-%s.pb.gz", r.o.server, r.o.proto, name, kind)))
 			if err != nil {
@@ -618,10 +650,12 @@ func (r *runner) bulk(streams int, dir byte, rate int64) *bulkResult {
 		}()
 	}
 	time.Sleep(r.o.ramp)
+	rtDone := r.runtimeWindow(fmt.Sprintf("bulk %d x %s", streams, res.Dir))
 	a, ab := r.snap(), counter.Load()
 	profDone := r.profile(fmt.Sprintf("%s%d%s", res.Dir, streams, map[bool]string{true: "-fixed"}[rate > 0]))
 	time.Sleep(r.o.dur)
 	b, bb := r.snap(), counter.Load()
+	res.Runtime = rtDone()
 	profDone()
 	stopping.Store(true)
 	close(stopCh)
@@ -661,8 +695,8 @@ func (r *runner) bulk(streams int, dir byte, rate int64) *bulkResult {
 
 // --- handshake rate ------------------------------------------------------------------
 
-func (r *runner) handshake() *hsResult {
-	res := &hsResult{Workers: r.o.hsWorkers}
+func (r *runner) handshake(name string, workers int) *hsResult {
+	res := &hsResult{Workers: workers}
 	var stop atomic.Bool
 	start := time.Now()
 	wStart := start.Add(r.o.ramp)
@@ -673,9 +707,9 @@ func (r *runner) handshake() *hsResult {
 		ttfb        []time.Duration
 		first, last int
 	}
-	out := make([]wres, r.o.hsWorkers)
+	out := make([]wres, workers)
 	var wg sync.WaitGroup
-	for w := 0; w < r.o.hsWorkers; w++ {
+	for w := 0; w < workers; w++ {
 		wg.Add(1)
 		go func(w int) {
 			defer wg.Done()
@@ -699,11 +733,18 @@ func (r *runner) handshake() *hsResult {
 			}
 		}(w)
 	}
+	rtDone := func() *runtimeUse { return nil }
+	if r.o.api != "" {
+		// read before the window starts: it takes the server some time
+		time.Sleep(time.Until(wStart.Add(-200 * time.Millisecond)))
+		rtDone = r.runtimeWindow(name)
+	}
 	time.Sleep(time.Until(wStart))
 	a := r.snap()
-	profDone := r.profile("handshake")
+	profDone := r.profile(name)
 	time.Sleep(time.Until(wEnd))
 	b := r.snap()
+	res.Runtime = rtDone()
 	profDone()
 	stop.Store(true)
 	wg.Wait()
@@ -720,16 +761,16 @@ func (r *runner) handshake() *hsResult {
 	res.Rate = float64(res.Conns) / res.WindowSec
 	res.RateFirstHalf = float64(first) / (r.o.dur.Seconds() / 2)
 	res.RateSecondHalf = float64(last) / (r.o.dur.Seconds() / 2)
-	res.TTFBp50, res.TTFBp99 = pct(all, 0.50), pct(all, 0.99)
+	res.TTFBp50, res.TTFBp95, res.TTFBp99 = pct(all, 0.50), pct(all, 0.95), pct(all, 0.99)
 	if res.Conns > 0 {
 		res.CPUmsPerConn = res.ServerCPUSec * 1000 / float64(res.Conns)
 	}
 	res.Errors, res.FirstError = errs.n, errs.first
 	if res.Errors > 0 {
-		r.anomaly("handshake: %d errors, first: %s", res.Errors, res.FirstError)
+		r.anomaly("%s: %d errors, first: %s", name, res.Errors, res.FirstError)
 	}
 	if res.RateFirstHalf > 0 && res.RateSecondHalf < 0.85*res.RateFirstHalf {
-		r.anomaly("handshake rate fell from %.0f/s to %.0f/s within the window", res.RateFirstHalf, res.RateSecondHalf)
+		r.anomaly("%s rate fell from %.0f/s to %.0f/s within the window", name, res.RateFirstHalf, res.RateSecondHalf)
 	}
 	time.Sleep(2 * time.Second)
 	return res
@@ -773,7 +814,8 @@ func (r *runner) memory() *memResult {
 	settle := r.o.settle
 	time.Sleep(settle)
 	g := r.o.serverCG
-	res := &memResult{BaseRSS: g.rss(), BaseMemCurrent: g.memCurrent()}
+	res := &memResult{BaseRSS: g.rss(), BaseMemCurrent: g.memCurrent(), BaseFDs: g.fds()}
+	res.BaseGoroutines = r.goroutines()
 	var conns []net.Conn
 	var mu sync.Mutex
 	for _, level := range r.o.idleLevels {
@@ -805,6 +847,7 @@ func (r *runner) memory() *memResult {
 		p.Reached = len(conns)
 		p.RSS, p.MemCurrent = g.rss(), g.memCurrent()
 		p.Anon, p.Sock = g.memStat("anon"), g.memStat("sock")
+		p.FDs, p.Goroutines = g.fds(), r.goroutines() // after the memory: the dump allocates
 		if p.Reached > 0 {
 			p.RSSPerConn = (float64(p.RSS) - float64(res.BaseRSS)) / float64(p.Reached)
 			p.MemPerConn = (float64(p.MemCurrent) - float64(res.BaseMemCurrent)) / float64(p.Reached)
@@ -838,6 +881,7 @@ func (r *runner) memory() *memResult {
 	}
 	time.Sleep(settle)
 	res.AfterCloseRSS = g.rss()
+	res.AfterCloseFDs, res.AfterGoroutines = g.fds(), r.goroutines()
 	return res
 }
 
@@ -879,7 +923,7 @@ func (r *runner) latency() *latResult {
 	if err != nil {
 		errs.add(err)
 	}
-	res.IdleRTTp50, res.IdleRTTp99 = pct(idle, 0.5), pct(idle, 0.99)
+	res.IdleRTTp50, res.IdleRTTp95, res.IdleRTTp99 = pct(idle, 0.5), pct(idle, 0.95), pct(idle, 0.99)
 
 	// Bulk download on 8 streams, unpaced, for the whole window.
 	var counter atomic.Int64
@@ -951,8 +995,8 @@ func (r *runner) latency() *latResult {
 
 	res.usage = r.usage(a, b)
 	res.LoadMBps = float64(bb-ab) / 1e6 / res.WindowSec
-	res.LoadRTTp50, res.LoadRTTp99 = pct(loaded, 0.5), pct(loaded, 0.99)
-	res.LoadTTFBp50, res.LoadTTFBp99 = pct(ttfb, 0.5), pct(ttfb, 0.99)
+	res.LoadRTTp50, res.LoadRTTp95, res.LoadRTTp99 = pct(loaded, 0.5), pct(loaded, 0.95), pct(loaded, 0.99)
+	res.LoadTTFBp50, res.LoadTTFBp95, res.LoadTTFBp99 = pct(ttfb, 0.5), pct(ttfb, 0.95), pct(ttfb, 0.99)
 	res.Samples = len(loaded)
 	res.Errors, res.FirstError = errs.n, errs.first
 	if res.Errors > 0 {
@@ -977,6 +1021,9 @@ func (r *runner) checkBottlenecks() {
 	}
 	if h := r.res.Handshake; h != nil {
 		check("handshake", h.usage)
+	}
+	if h := r.res.HandshakeHigh; h != nil {
+		check("handshake-high", h.usage)
 	}
 	if l := r.res.Latency; l != nil {
 		check("latency", l.usage)
