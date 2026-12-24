@@ -31,6 +31,7 @@ import (
 	"github.com/metacubex/mihomo/component/process"
 	"github.com/metacubex/mihomo/component/resolver"
 	"github.com/metacubex/mihomo/component/sniffer"
+	tlsC "github.com/metacubex/mihomo/component/tls"
 	"github.com/metacubex/mihomo/component/trie"
 	C "github.com/metacubex/mihomo/constant"
 	P "github.com/metacubex/mihomo/constant/provider"
@@ -76,6 +77,8 @@ type General struct {
 	KeepAliveInterval int                     `json:"keep-alive-interval"`
 	DisableKeepAlive  bool                    `json:"disable-keep-alive"`
 	UserStats         bool                    `json:"user-stats"`
+
+	ClientFingerprintPolicy string `json:"client-fingerprint-policy"`
 
 	LogFormat          log.LogFormat `json:"log-format"`
 	LogTimestampFormat string        `json:"log-timestamp-format"`
@@ -565,6 +568,7 @@ type RawConfig struct {
 	TCPConnectTimeout               int64                   `yaml:"tcp-connect-timeout" json:"tcp-connect-timeout"`
 	FindProcessMode                 process.FindProcessMode `yaml:"find-process-mode" json:"find-process-mode"`
 	GlobalClientFingerprint         string                  `yaml:"global-client-fingerprint" json:"global-client-fingerprint"`
+	ClientFingerprintPolicy         string                  `yaml:"client-fingerprint-policy" json:"client-fingerprint-policy"`
 	GlobalUA                        string                  `yaml:"global-ua" json:"global-ua"`
 	ETagSupport                     bool                    `yaml:"etag-support" json:"etag-support"`
 	KeepAliveIdle                   int                     `yaml:"keep-alive-idle" json:"keep-alive-idle"`
@@ -943,6 +947,10 @@ func parseGeneral(cfg *RawConfig) (*General, error) {
 	if cfg.GlobalClientFingerprint != "" {
 		log.Errorln("The `global-client-fingerprint` configuration is removed, please set `client-fingerprint` directly on the proxy instead")
 	}
+	fingerprintPolicy, err := tlsC.ParseFingerprintPolicy(cfg.ClientFingerprintPolicy)
+	if err != nil {
+		return nil, err
+	}
 	if cfg.VmessConfig != "" {
 		return nil, fmt.Errorf("vmess-config: %w", C.ErrVMessRemoved)
 	}
@@ -1001,6 +1009,8 @@ func parseGeneral(cfg *RawConfig) (*General, error) {
 		KeepAliveInterval: cfg.KeepAliveInterval,
 		DisableKeepAlive:  cfg.DisableKeepAlive,
 		UserStats:         cfg.UserStats,
+
+		ClientFingerprintPolicy: fingerprintPolicy.String(),
 
 		LogFormat:          cfg.LogFormat,
 		LogTimestampFormat: logTimestampFormat,

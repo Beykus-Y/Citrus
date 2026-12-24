@@ -10,6 +10,7 @@ import (
 	"github.com/metacubex/mihomo/component/eventbus"
 	"github.com/metacubex/mihomo/component/process"
 	"github.com/metacubex/mihomo/component/resolver"
+	tlsC "github.com/metacubex/mihomo/component/tls"
 	"github.com/metacubex/mihomo/component/updater"
 	"github.com/metacubex/mihomo/config"
 	C "github.com/metacubex/mihomo/constant"
@@ -27,6 +28,7 @@ import (
 func configRouter() http.Handler {
 	r := chi.NewRouter()
 	r.Get("/", getConfigs)
+	r.Get("/client-fingerprints", getClientFingerprints)
 	if !embedMode { // disallow update/patch configs in embed mode
 		r.Put("/", updateConfigs)
 		r.Post("/geo", updateGeoDatabases)
@@ -138,6 +140,15 @@ func getConfigs(w http.ResponseWriter, r *http.Request) {
 	general := executor.GetGeneral()
 	redactGeneral(general)
 	render.JSON(w, r, general)
+}
+
+// getClientFingerprints says what every client-fingerprint name sends under the
+// current client-fingerprint-policy.
+func getClientFingerprints(w http.ResponseWriter, r *http.Request) {
+	render.JSON(w, r, render.M{
+		"policy":       tlsC.GetFingerprintPolicy().String(),
+		"fingerprints": tlsC.EffectiveFingerprints(),
+	})
 }
 
 func pointerOrDefault[T any](p *T, def T) T {
