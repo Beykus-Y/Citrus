@@ -31,6 +31,31 @@ func (t *Table) Delete(key string) {
 	t.mapping.Delete(key)
 }
 
+// DeleteSender deletes key only while it still belongs to sender, and passes
+// the local conns of the deleted entry to onLocalConn, which may be nil. The
+// cleanup of a session uses it, so that it leaves a newer session of the same
+// key alone.
+func (t *Table) DeleteSender(key string, sender C.PacketSender, onLocalConn func(rAddr string, conn *net.UDPConn)) bool {
+	var deleted *entry
+	t.mapping.Compute(key, func(old *entry, loaded bool) (*entry, xsync.ComputeOp) {
+		if !loaded || old.PacketSender != sender {
+			return old, xsync.CancelOp
+		}
+		deleted = old
+		return nil, xsync.DeleteOp
+	})
+	if deleted == nil {
+		return false
+	}
+	if onLocalConn != nil {
+		deleted.LocalUDPConnMap.Range(func(rAddr string, conn *net.UDPConn) bool {
+			onLocalConn(rAddr, conn)
+			return true
+		})
+	}
+	return true
+}
+
 func (t *Table) GetForLocalConn(lAddr, rAddr string) *net.UDPConn {
 	entry, exist := t.getEntry(lAddr)
 	if !exist {

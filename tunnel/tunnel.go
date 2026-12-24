@@ -385,7 +385,9 @@ func preHandleMetadata(metadata *C.Metadata) error {
 // findProcessName is replaced in tests
 var findProcessName = process.FindProcessName
 
-func resolveMetadata(metadata *C.Metadata) (proxy C.Proxy, rule C.Rule, err error) {
+// resolveMetadata finds the proxy for metadata. ctx only bounds the lookup of
+// the host an IP rule asks for.
+func resolveMetadata(ctx context.Context, metadata *C.Metadata) (proxy C.Proxy, rule C.Rule, err error) {
 	if metadata.SpecialProxy != "" {
 		var exist bool
 		proxy, exist = proxies[metadata.SpecialProxy]
@@ -408,7 +410,7 @@ func resolveMetadata(metadata *C.Metadata) (proxy C.Proxy, rule C.Rule, err erro
 	helper := C.RuleMatchHelper{
 		ResolveIP: func() {
 			if !resolved && metadata.Host != "" && !metadata.Resolved() {
-				ctx, cancel := context.WithTimeout(context.Background(), resolver.DefaultDNSTimeout)
+				ctx, cancel := context.WithTimeout(ctx, resolver.DefaultDNSTimeout)
 				defer cancel()
 				ip, err := resolver.ResolveIP(ctx, metadata.Host)
 				if err != nil {
@@ -521,7 +523,12 @@ func handleUDPConn(packet C.PacketAdapter) {
 		return session.wrap(sender)
 	})
 	if !loaded {
-		session.open()
+		if !session.open(key) {
+			sender.Close()
+			natTable.DeleteSender(key, sender, nil)
+			packet.Drop()
+			return
+		}
 		dial := func() (C.PacketConn, C.WriteBackProxy, error) {
 			originMetadata := metadata  // save origin metadata
 			metadata = metadata.Clone() // don't modify PacketAdapter's metadata
@@ -530,10 +537,13 @@ func handleUDPConn(packet C.PacketAdapter) {
 				log.Warnln("[UDP] DoSniff error: %s", err.Error())
 				return nil, nil, err
 			}
+			if session.context().Err() != nil {
+				return nil, nil, errUDPSessionClosed
+			}
 
 			_ = preHandleMetadata(metadata) // error was pre-checked
 
-			proxy, rule, err := resolveMetadata(metadata)
+			proxy, rule, err := resolveMetadata(session.context(), metadata)
 			if err != nil {
 				log.Warnln("[UDP] Parse metadata failed: %s", err.Error())
 				return nil, nil, err
@@ -547,12 +557,14 @@ func handleUDPConn(packet C.PacketAdapter) {
 			}
 
 			dialMetadata := metadata.Pure()
-			ctx, cancel := context.WithTimeout(context.Background(), C.DefaultUDPTimeout)
+			ctx, cancel := context.WithTimeout(session.context(), C.DefaultUDPTimeout)
 			defer cancel()
 			rawPc, err := retry(ctx, func(ctx context.Context) (C.PacketConn, error) {
 				return proxy.ListenPacketContext(ctx, dialMetadata)
 			}, func(err error) {
-				logMetadataErr(metadata, rule, proxy, err)
+				if session.context().Err() == nil { // not a dial the session limit gave up
+					logMetadataErr(metadata, rule, proxy, err)
+				}
 			})
 			if err != nil {
 				admission.Release()
@@ -575,14 +587,19 @@ func handleUDPConn(packet C.PacketAdapter) {
 		}
 
 		go func() {
-			pc, proxy, err := dial()
-			if err != nil {
-				session.release()
+			if err := session.wait(); err != nil {
 				sender.Close()
-				natTable.Delete(key)
+				natTable.DeleteSender(key, sender, nil)
 				return
 			}
-			sender.Process(pc, proxy)
+			defer session.release()
+			pc, proxy, err := dial()
+			if err != nil {
+				sender.Close()
+				natTable.DeleteSender(key, sender, nil)
+				return
+			}
+			sender.Process(session.countSends(pc), proxy)
 		}()
 	}
 	sender.Send(packet) // nonblocking
@@ -617,7 +634,7 @@ func newProtocolVerdict() func(metadata *C.Metadata) bool {
 // decision that can be honoured is a REJECT: the packet is dropped.
 func protocolVerdict(metadata *C.Metadata) bool {
 	_ = preHandleMetadata(metadata) // error was pre-checked
-	proxy, rule, err := resolveMetadata(metadata)
+	proxy, rule, err := resolveMetadata(context.Background(), metadata)
 	if err != nil || proxy == nil {
 		return false
 	}
@@ -702,7 +719,7 @@ func dialTCPConn(connCtx C.ConnContext) (C.Conn, context.CancelFunc) {
 		return nil, nil
 	}
 
-	proxy, rule, err := resolveMetadata(metadata)
+	proxy, rule, err := resolveMetadata(context.Background(), metadata)
 	if err != nil {
 		log.Warnln("[Metadata] parse failed: %s", err.Error())
 		return nil, nil

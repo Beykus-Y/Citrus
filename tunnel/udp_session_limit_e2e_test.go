@@ -76,7 +76,7 @@ func sendAndRead(t *testing.T, src netip.AddrPort, node *e2eNode, data []byte) *
 // way, is the oldest are closed, and the others keep their socket.
 func TestTUNUDPSessionLimit(t *testing.T) {
 	setupDirectTunnel(t)
-	t.Cleanup(tunnel.SetTUNUDPSessionLimit(3))
+	t.Cleanup(tunnel.OverrideTUNUDPSessionLimit(3))
 
 	node := newE2ENode(t)
 	src := func(port uint16) netip.AddrPort {
@@ -114,7 +114,7 @@ func TestTUNUDPSessionLimit(t *testing.T) {
 // on a server they belong to many users.
 func TestUDPSessionLimitLeavesOtherInbounds(t *testing.T) {
 	setupDirectTunnel(t)
-	t.Cleanup(tunnel.SetTUNUDPSessionLimit(1))
+	t.Cleanup(tunnel.OverrideTUNUDPSessionLimit(1))
 
 	node := newE2ENode(t)
 	for port := uint16(42001); port <= 42003; port++ {

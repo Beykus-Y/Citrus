@@ -291,6 +291,9 @@ func updateEgressGuard(o *egress.Options) {
 }
 
 func updateTun(general *config.General) {
+	if err := tunnel.SetTUNUDPSessionLimit(general.Tun.UDPSessionLimit); err != nil {
+		log.Errorln("tun udp-session-limit: %s", err)
+	}
 	listener.ReCreateTun(general.Tun, tunnel.Tunnel)
 }
 

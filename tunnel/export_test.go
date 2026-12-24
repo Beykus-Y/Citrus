@@ -2,9 +2,9 @@ package tunnel
 
 var MayNeedHandshake = mayNeedHandshake
 
-// SetTUNUDPSessionLimit changes the limit on TUN UDP sessions until the
+// OverrideTUNUDPSessionLimit changes the limit on TUN UDP sessions until the
 // returned function restores the previous one.
-func SetTUNUDPSessionLimit(limit int) (restore func()) {
+func OverrideTUNUDPSessionLimit(limit int) (restore func()) {
 	previous := tunUDPSessions.setLimit(limit)
 	return func() { tunUDPSessions.setLimit(previous) }
 }

@@ -21,7 +21,7 @@ The full reference is [`docs/config.yaml`](https://github.com/getmikan/Citrus/bl
 | `user-limits` | Limits of inbound users: speed, connections, addresses, quota, expiry, see [User limits](/Citrus/en/start/user-limits/). |
 | `metrics`, `health-without-auth` | Prometheus metrics (`GET /metrics`) and the `/healthz`, `/readyz` probes, see [Metrics and health](/Citrus/en/start/metrics/). |
 | `egress-guard` | Keeps the users of the server inbounds away from the private, local and cloud metadata addresses through `DIRECT` (on by default), see [Server without root](/Citrus/en/start/server-profile/#egress-guard). |
-| `tun` | The TUN device and network stack. On Windows see [TUN on Windows](#tun-on-windows). |
+| `tun` | The TUN device and network stack. `udp-session-limit` is how many UDP sessions all TUN inbounds together keep open (4096 by default, `0` means the default); past it the least recently active ones are closed. On Windows see [TUN on Windows](#tun-on-windows). |
 | `dns`, `hosts` | DNS servers (DNSCrypt v2 `sdns://` stamps included), fake IP, policies for DNS queries. |
 | `dns.serve-expired`, `dns.serve-expired-ttl`, `dns.serve-expired-client-timeout` | Serving expired cache entries while they refresh (RFC 8767). By default an expired entry is answered at once and refreshed in the background, as before. A TTL and a client timeout give RFC 8767 behaviour. |
 | `sniffer` | Domain detection from traffic (TLS, HTTP, QUIC) and BitTorrent detection for the `PROTOCOL` rule. `skip-threshold` sets after how many failures a destination is no longer sniffed. |

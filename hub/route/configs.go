@@ -101,6 +101,7 @@ type tunSchema struct {
 	ExcludeMACAddress                     *[]string       `yaml:"exclude-mac-address" json:"exclude-mac-address,omitempty"`
 	EndpointIndependentNat                *bool           `yaml:"endpoint-independent-nat" json:"endpoint-independent-nat,omitempty"`
 	UDPTimeout                            *int64          `yaml:"udp-timeout" json:"udp-timeout,omitempty"`
+	UDPSessionLimit                       *int            `yaml:"udp-session-limit" json:"udp-session-limit,omitempty"`
 	ICMPTimeout                           *int64          `yaml:"icmp-timeout" json:"icmp-timeout,omitempty"`
 	CongestionController                  *string         `yaml:"congestion-controller" json:"congestion-controller,omitempty"`
 	FileDescriptor                        *int            `yaml:"file-descriptor" json:"file-descriptor"`
@@ -270,6 +271,9 @@ func pointerOrDefaultTun(p *tunSchema, def LC.Tun) LC.Tun {
 		if p.UDPTimeout != nil {
 			def.UDPTimeout = *p.UDPTimeout
 		}
+		if p.UDPSessionLimit != nil {
+			def.UDPSessionLimit = *p.UDPSessionLimit
+		}
 		if p.ICMPTimeout != nil {
 			def.ICMPTimeout = *p.ICMPTimeout
 		}
@@ -349,6 +353,15 @@ func patchConfigs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// checked before anything is applied
+	if general.Tun != nil && general.Tun.UDPSessionLimit != nil {
+		if err := tunnel.ValidateTUNUDPSessionLimit(*general.Tun.UDPSessionLimit); err != nil {
+			render.Status(r, http.StatusBadRequest)
+			render.JSON(w, r, newError("tun udp-session-limit: "+err.Error()))
+			return
+		}
+	}
+
 	if general.TCPConnectTimeout != nil {
 		if err := tunnel.SetTCPConnectTimeout(*general.TCPConnectTimeout); err != nil {
 			render.Status(r, http.StatusBadRequest)
@@ -400,6 +413,9 @@ func patchConfigs(w http.ResponseWriter, r *http.Request) {
 	listener.ReCreateRedir(pointerOrDefault(general.RedirPort, ports.RedirPort), tunnel.Tunnel)
 	listener.ReCreateTProxy(pointerOrDefault(general.TProxyPort, ports.TProxyPort), tunnel.Tunnel)
 	listener.ReCreateMixed(pointerOrDefault(general.MixedPort, ports.MixedPort), tunnel.Tunnel)
+	if general.Tun != nil && general.Tun.UDPSessionLimit != nil {
+		_ = tunnel.SetTUNUDPSessionLimit(*general.Tun.UDPSessionLimit) // checked above
+	}
 	listener.ReCreateTun(pointerOrDefaultTun(general.Tun, listener.LastTunConf), tunnel.Tunnel)
 	listener.ReCreateShadowSocks(pointerOrDefault(general.ShadowSocksConfig, ports.ShadowSocksConfig), tunnel.Tunnel)
 	listener.ReCreateTuic(pointerOrDefaultTuicServer(general.TuicServer, listener.LastTuicConf), tunnel.Tunnel)
