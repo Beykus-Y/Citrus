@@ -158,7 +158,7 @@ sends the command (so the client's Finished flight and the command record
 are not read together), and acknowledges the upload command with one byte
 before `cmp` sends any data (so the command record is read alone). Every
 upload stream then goes direct, on every server; without this a stream went
-direct or stayed padded (~7× slower) depending on how the reads split. The
+direct or stayed padded (~7x slower) depending on how the reads split. The
 Xray client of this protocol logs at debug level, and `cmp measure` counts
 per bulk phase the tunnels whose upload and download went direct (`vision`
 in the run JSON, a table in `tables.md`, an anomaly when one did not);
@@ -175,10 +175,13 @@ mihomo only, REALITY, Trojan, SS2022 and Hysteria2, the `mem` (1000 tunnels),
 of a shared runner drift between runs, so `cmp gate` compares the ratio
 Citrus/mihomo of the same job (oriented so that above 1 is Citrus better:
 mihomo/Citrus for CPU and memory) against `ci/baseline.json`, and fails when a
-ratio falls more than the baseline's `tolerance` (20%) below it, or when
-Citrus has no value where mihomo has one. A ratio below the gate is measured
+ratio falls more than the baseline's `tolerance` (20%) below it. What was not
+measured does not pass either: the gate fails when a repetition of Citrus has
+no value for a metric of the baseline, when neither server has one, and when a
+protocol of the baseline was not run; failed runs are listed under the table.
+A ratio below the gate is measured
 again before the job fails: `cmp gate -retry` names the protocols that failed
-(none when Citrus lacks a value), the job runs two more repetitions of them
+(none when a value is missing), the job runs two more repetitions of them
 (`REP_FROM=3`, at most two protocols) and gates once more on all the
 repetitions. From 2026-10-30 to 2026-12-03, 5 of 33 nightly gates failed, each
 on one ratio of one protocol (REALITY single-stream upload, Hysteria2 idle

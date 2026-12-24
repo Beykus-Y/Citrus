@@ -235,6 +235,11 @@ for rep in $(seq "$REP_FROM" $((REP_FROM + REPS - 1))); do
 				-server-cg "$server_cg" -client-cg "$client_cg" -sink-cg "$sink_cg" \
 				-dur "$DUR" -ramp "$RAMP" -idle "$IDLE" ${SETTLE:+-settle "$SETTLE"} ${PHASES:+-phases "$PHASES"} ${FP:+-fp "$FP"} $pprof_args ||
 				echo "!! $tag failed" | tee -a "$OUT/failures.txt"
+			# a run that left no result (killed, crashed) is on record too
+			if [ ! -s "$OUT/runs/$tag.json" ]; then
+				printf '{"server": "%s", "proto": "%s", "rep": %d, "error": "cmp measure left no result, see logs/"}\n' \
+					"$s" "$proto" "$rep" >"$OUT/runs/$tag.json"
+			fi
 			if [ -n "$watch_pid" ]; then
 				kill "$watch_pid" 2>/dev/null || true
 				wait "$watch_pid" 2>/dev/null || true

@@ -136,6 +136,9 @@ type result struct {
 	ClientCPUs int                    `json:"client_cpus"`
 	Anomalies  []string               `json:"anomalies,omitempty"`
 	Seconds    float64                `json:"seconds"`
+	// Error says why the run has no (or not all) results. A run that fails
+	// still writes its file, so that the reports show it.
+	Error string `json:"error,omitempty"`
 }
 
 // --- command ---------------------------------------------------------------------
@@ -195,6 +198,12 @@ func cmdMeasure(args []string) error {
 		o.phases[p] = true
 	}
 	res, err := measure(o)
+	if err != nil {
+		if res == nil {
+			res = &result{Server: o.server, Proto: o.proto, Rep: o.rep, Start: time.Now()}
+		}
+		res.Error = err.Error()
+	}
 	if res != nil {
 		if werr := writeJSON(o.out, res); werr != nil && err == nil {
 			err = werr
@@ -310,6 +319,7 @@ func measure(o measureOpts) (*result, error) {
 	res.RSSEnd = o.serverCG.rss()
 	if len(o.serverCG.pids()) == 0 && o.serverCG.dir != "" {
 		r.anomaly("server process gone at the end of the run")
+		res.Error = "the server process was gone at the end of the run"
 	}
 	res.Seconds = time.Since(t0).Seconds()
 	r.checkBottlenecks()
