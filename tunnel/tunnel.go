@@ -98,8 +98,11 @@ func initUDP() {
 }
 
 func (t tunnel) HandleUDPPacket(packet C.UDPPacket, metadata *C.Metadata) {
-	run := embeddedFlows.Load()
-	if run != nil && (run.context().Err() != nil || !isHandle(metadata.Type)) {
+	handleUDPPacketForRun(packet, metadata, embeddedFlows.Load())
+}
+
+func handleUDPPacketForRun(packet C.UDPPacket, metadata *C.Metadata, run *embeddedFlowRun) {
+	if run != nil && (run != embeddedFlows.Load() || run.context().Err() != nil || !isHandle(metadata.Type)) {
 		packet.Drop()
 		return
 	}

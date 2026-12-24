@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/metacubex/mihomo/adapter/inbound"
@@ -40,7 +41,7 @@ var InterfaceName = "Meta"
 var EnforceBindInterface = false
 
 type Listener struct {
-	closed  bool
+	closed  atomic.Bool
 	options LC.Tun
 	handler *ListenerHandler
 	tunName string
@@ -75,6 +76,7 @@ type ListenerHandler struct {
 	Inet4Address          []netip.Prefix
 	Inet6Address          []netip.Prefix
 	DisableICMPForwarding bool
+	closed                *atomic.Bool
 }
 
 var emptyAddressSet = []*netipx.IPSet{{}}
@@ -357,11 +359,11 @@ func newListener(options LC.Tun, tunnel C.Tunnel, device tun.Tun, additions ...i
 		DisableICMPForwarding: options.DisableICMPForwarding,
 	}
 	l = &Listener{
-		closed:  false,
 		options: options,
 		handler: handler,
 		tunName: tunName,
 	}
+	handler.closed = &l.closed
 	if device != nil {
 		ctx, l.cancel = context.WithCancel(ctx)
 	}
@@ -744,7 +746,7 @@ func parseRange[T constraints.Integer](uidRanges []ranges.Range[T], rangeList []
 }
 
 func (l *Listener) Close() error {
-	l.closed = true
+	l.closed.Store(true)
 	if l.cancel != nil {
 		l.cancel()
 	}

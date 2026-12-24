@@ -70,7 +70,10 @@ controller/UI, host iptables/system-clock mutation, automatic geodata updates, s
 server listeners and standalone tunnels. Named client listeners may be http, socks or mixed. It also rejects `dns.listen` (internal
 resolver and TUN DNS hijack remain part of the engine). Mobile platform-TUN
 geometry is immutable on UpdateConfig; restart to replace it. A parser error
-keeps the active configuration; an apply/runtime error can stop the engine,
+keeps the active configuration. Full parsing and application of a new configuration
+quiesce the current traffic generation; existing TCP/UDP flows may reconnect
+even after a rejected candidate, and datagrams overlapping the transition may
+be dropped. An apply/runtime error can stop the engine,
 so check State and recover explicitly. Stop releases the active engine, but
 the process-global home and persistent cache identity remain. Recent log
 capture is bounded to 256 entries.

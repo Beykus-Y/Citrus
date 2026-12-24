@@ -9,6 +9,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/metacubex/mihomo/component/resolver"
+	C "github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/listener/sing"
+	"github.com/metacubex/mihomo/tunnel"
+
 	"github.com/metacubex/sing/common/buf"
 	M "github.com/metacubex/sing/common/metadata"
 	"github.com/metacubex/sing/common/network"
@@ -163,4 +168,68 @@ func (c *blockingTail) ReadPacket(buffer *buf.Buffer) (M.Socksaddr, error) {
 		return M.Socksaddr{}, os.ErrDeadlineExceeded
 	}
 	return c.queuePacketConn.ReadPacket(buffer)
+}
+
+type gatedDNSService struct {
+	entered, canceled, finish chan struct{}
+}
+
+func (s gatedDNSService) ServeMsg(ctx context.Context, _ *D.Msg) (*D.Msg, error) {
+	close(s.entered)
+	<-ctx.Done()
+	close(s.canceled)
+	<-s.finish
+	return nil, ctx.Err()
+}
+
+// The TUN DNS hijack bypasses handleUDPConn: it must still be canceled and
+// joined before SDK reload can replace the resolver underneath it.
+func TestEmbeddedDNSHijackJoinedBeforeReload(t *testing.T) {
+	tunnel.BeginEmbeddedFlows()
+	tunnel.OnRunning()
+	service := gatedDNSService{make(chan struct{}), make(chan struct{}), make(chan struct{})}
+	old := resolver.DefaultService
+	resolver.DefaultService = service
+	defer func() {
+		tunnel.OnSuspend()
+		tunnel.EndEmbeddedFlows()
+		tunnel.WaitEmbeddedFlows()
+		resolver.DefaultService = old
+	}()
+	var once sync.Once
+	finish := func() { once.Do(func() { close(service.finish) }) }
+	defer finish()
+	h := &ListenerHandler{
+		ListenerHandler: &sing.ListenerHandler{ListenerConfig: sing.ListenerConfig{Tunnel: tunnel.Tunnel, Type: C.TUN}},
+		DnsAddrPorts:    []netip.AddrPort{testDnsAddr},
+	}
+	w := newRecordWriter()
+	metadata := M.Metadata{Source: M.ParseSocksaddr("198.18.0.1:40000"), Destination: M.SocksaddrFromNetIP(testDnsAddr)}
+	h.NewPacket(context.Background(), metadata.Source.AddrPort(), dnsQueryBuffer(t), metadata, func(network.PacketConn) network.PacketWriter { return w })
+	select {
+	case <-service.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("DNS query did not start")
+	}
+	tunnel.OnSuspend()
+	tunnel.EndEmbeddedFlows()
+	select {
+	case <-service.canceled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("DNS query was not canceled")
+	}
+	joined := make(chan struct{})
+	go func() { tunnel.WaitEmbeddedFlows(); close(joined) }()
+	select {
+	case <-joined:
+		t.Fatal("generation released while DNS query was active")
+	default:
+	}
+	finish()
+	select {
+	case <-joined:
+	case <-time.After(5 * time.Second):
+		t.Fatal("generation did not join the completed query")
+	}
+	waitDnsRelaySlotsFree(t)
 }

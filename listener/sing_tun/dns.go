@@ -48,7 +48,33 @@ func (h *ListenerHandler) ShouldHijackDns(targetAddr netip.AddrPort) bool {
 	return false
 }
 
+// A TUN callback can already be in progress before it reaches the normal
+// tunnel worker; DNS hijack bypasses that worker entirely. Join callbacks in
+// embedded mode before swapping resolver globals or closing the generation.
+func (h *ListenerHandler) bindWork(ctx context.Context, c net.Conn) (context.Context, func(), bool) {
+	if h.ListenerHandler != nil {
+		if binder, ok := h.Tunnel.(interface {
+			BindEmbeddedWork(context.Context, net.Conn, func() bool) (context.Context, func(), bool)
+		}); ok {
+			return binder.BindEmbeddedWork(ctx, c, func() bool { return h.closed != nil && h.closed.Load() })
+		}
+	}
+	return ctx, nil, true
+}
+
+func finishWork(done func()) {
+	if done != nil {
+		done()
+	}
+}
+
 func (h *ListenerHandler) NewConnection(ctx context.Context, conn net.Conn, metadata M.Metadata) error {
+	ctx, done, ok := h.bindWork(ctx, conn)
+	if !ok {
+		_ = conn.Close()
+		return net.ErrClosed
+	}
+	defer finishWork(done)
 	if h.ShouldHijackDns(metadata.Destination.AddrPort()) {
 		log.Debugln("[DNS] hijack tcp:%s", metadata.Destination.String())
 		return resolver.RelayDnsConn(ctx, conn, resolver.DefaultDnsReadTimeout)
@@ -57,11 +83,17 @@ func (h *ListenerHandler) NewConnection(ctx context.Context, conn net.Conn, meta
 }
 
 func (h *ListenerHandler) NewPacket(ctx context.Context, key netip.AddrPort, buffer *buf.Buffer, metadata M.Metadata, init func(natConn network.PacketConn) network.PacketWriter) {
+	ctx, done, ok := h.bindWork(ctx, nil)
+	if !ok {
+		buffer.Release()
+		return
+	}
 	if h.ShouldHijackDns(metadata.Destination.AddrPort()) {
 		log.Debugln("[DNS] hijack udp:%s from %s", metadata.Destination.String(), metadata.Source.String())
 		if !acquireDnsRelaySlot() {
 			log.Debugln("[DNS] hijack udp: too many queries in flight, drop packet from %s", metadata.Source.String())
 			buffer.Release()
+			finishWork(done)
 			return
 		}
 		writer := init(nil)
@@ -70,13 +102,28 @@ func (h *ListenerHandler) NewPacket(ctx context.Context, key netip.AddrPort, buf
 			RearHeadroom:  network.CalculateRearHeadroom(writer),
 			MTU:           resolver.SafeDnsPacketSize,
 		}
-		go relayDnsPacket(ctx, buffer, rwOptions, metadata.Destination, nil, &writer)
+		go func() {
+			defer finishWork(done)
+			relayDnsPacket(ctx, buffer, rwOptions, metadata.Destination, nil, &writer)
+		}()
 		return
 	}
+	defer finishWork(done)
 	h.ListenerHandler.NewPacket(ctx, key, buffer, metadata, init)
 }
 
 func (h *ListenerHandler) NewPacketConnection(ctx context.Context, conn network.PacketConn, metadata M.Metadata) error {
+	ctx, done, ok := h.bindWork(ctx, nil)
+	if !ok {
+		_ = conn.Close()
+		return net.ErrClosed
+	}
+	defer finishWork(done)
+	if done != nil {
+		// In embedded mode, close the blocking read on generation cancel.
+		stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+		defer stop()
+	}
 	if h.ShouldHijackDns(metadata.Destination.AddrPort()) {
 		log.Debugln("[DNS] hijack udp:%s from %s", metadata.Destination.String(), metadata.Source.String())
 		defer func() { _ = conn.Close() }()
@@ -127,7 +174,16 @@ func (h *ListenerHandler) NewPacketConnection(ctx context.Context, conn network.
 				readBuff.Release()
 				continue
 			}
-			go relayDnsPacket(ctx, readBuff, rwOptions, dest, &mutex, &writer)
+			queryCtx, done, ok := h.bindWork(ctx, nil)
+			if !ok {
+				releaseDnsRelaySlot()
+				readBuff.Release()
+				continue
+			}
+			go func() {
+				defer finishWork(done)
+				relayDnsPacket(queryCtx, readBuff, rwOptions, dest, &mutex, &writer)
+			}()
 		}
 		return nil
 	}

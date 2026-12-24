@@ -18,12 +18,17 @@ import (
 func (h *ListenerHandler) PrepareConnection(network string, source M.Socksaddr, destination M.Socksaddr, routeContext tun.DirectRouteContext, timeout time.Duration) (tun.DirectRouteDestination, error) {
 	switch network {
 	case N.NetworkICMP: // our fork only send those type to PrepareConnection now
+		ctx, done, ok := h.bindWork(context.Background(), nil)
+		if !ok {
+			return nil, context.Canceled
+		}
+		defer finishWork(done)
 		if h.DisableICMPForwarding || h.skipPingForwardingByAddr(destination.Addr) { // skip if ICMP handling is disabled or other condition
 			log.Infoln("[ICMP] %s %s --> %s using fake ping echo", network, source, destination)
 			return nil, nil
 		}
 		log.Infoln("[ICMP] %s %s --> %s using DIRECT", network, source, destination)
-		directRouteDestination, err := ping.ConnectDestination(context.TODO(), log.SingLogger, dialer.ICMPControl(destination.Addr), destination.Addr, routeContext, timeout)
+		directRouteDestination, err := ping.ConnectDestination(ctx, log.SingLogger, dialer.ICMPControl(destination.Addr), destination.Addr, routeContext, timeout)
 		if err != nil {
 			log.Warnln("[ICMP] failed to connect to %s", destination)
 			return nil, err

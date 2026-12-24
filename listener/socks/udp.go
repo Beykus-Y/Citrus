@@ -85,6 +85,12 @@ func NewUDPWithConfig(config LC.AuthServer, lc C.InboundListenConfig, tunnel C.T
 	conn := N.NewEnhancePacketConn(l)
 	go func() {
 		for {
+			// Bind before the blocking read, not after decoding/authentication.
+			// A paused old read must never acquire a newly installed SDK run.
+			bound := tunnel
+			if binder, ok := tunnel.(interface{ BindUDPIngress() C.Tunnel }); ok {
+				bound = binder.BindUDPIngress()
+			}
 			data, put, remoteAddr, err := conn.WaitReadFrom()
 			if err != nil {
 				if put != nil {
@@ -94,6 +100,12 @@ func NewUDPWithConfig(config LC.AuthServer, lc C.InboundListenConfig, tunnel C.T
 					break
 				}
 				continue
+			}
+			if sl.closed.Load() {
+				if put != nil {
+					put()
+				}
+				break
 			}
 			user, ok := accept(remoteAddr)
 			if !ok {
@@ -106,7 +118,7 @@ func NewUDPWithConfig(config LC.AuthServer, lc C.InboundListenConfig, tunnel C.T
 			if user != "" {
 				packetAdditions = append(additions[:len(additions):len(additions)], inbound.WithInUser(user))
 			}
-			handleSocksUDP(l, tunnel, data, put, remoteAddr, packetAdditions...)
+			handleSocksUDP(l, bound, data, put, remoteAddr, packetAdditions...)
 		}
 	}()
 

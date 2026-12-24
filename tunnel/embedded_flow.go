@@ -162,3 +162,47 @@ type boundTCPIngress struct {
 func (t boundTCPIngress) HandleTCPConn(c net.Conn, m *C.Metadata) {
 	handleTCPConnForRun(icontext.NewConnContext(c, m), t.run)
 }
+
+// BindUDPIngress captures a receive generation before a blocking socket read.
+// It does not retain a worker across the read: a listener with no datagrams
+// must not delay shutdown. A read spanning the boundary can be dropped, but
+// it may never admit a datagram from an old run into a new one.
+func (t tunnel) BindUDPIngress() C.Tunnel {
+	r := embeddedFlows.Load()
+	if r == nil {
+		return t // CLI
+	}
+	return boundUDPIngress{tunnel: t, run: r}
+}
+
+type boundUDPIngress struct {
+	tunnel
+	run *embeddedFlowRun
+}
+
+func (t boundUDPIngress) HandleUDPPacket(p C.UDPPacket, m *C.Metadata) {
+	handleUDPPacketForRun(p, m, t.run)
+}
+
+// BindEmbeddedWork retains work that accesses the core's routing/DNS
+// configuration before or outside the normal TCP/UDP outbound (TUN callbacks,
+// including DNS and ICMP). TCP sockets are canceled along with other ingress.
+func (t tunnel) BindEmbeddedWork(ctx context.Context, c net.Conn, closed func() bool) (context.Context, func(), bool) {
+	return bindEmbeddedWork(embeddedFlows.Load(), ctx, c, closed)
+}
+
+func bindEmbeddedWork(r *embeddedFlowRun, ctx context.Context, c net.Conn, closed func() bool) (context.Context, func(), bool) {
+	if r == nil {
+		return ctx, nil, true // CLI
+	}
+	if closed() || ctx.Err() != nil || Status() != Running || !r.register(c) {
+		return ctx, nil, false
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(r.context(), cancel)
+	return ctx, func() {
+		stop()
+		cancel()
+		r.unregister(c)
+	}, true
+}

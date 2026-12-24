@@ -16,9 +16,11 @@ import (
 	"time"
 
 	"github.com/metacubex/mihomo/component/eventbus"
+	"github.com/metacubex/mihomo/component/resolver"
 	C "github.com/metacubex/mihomo/constant"
 	LC "github.com/metacubex/mihomo/listener/config"
 	"github.com/metacubex/mihomo/listener/sing_tun"
+	"github.com/metacubex/mihomo/transport/socks5"
 	"github.com/metacubex/mihomo/tunnel"
 	tun "github.com/metacubex/sing-tun"
 )
@@ -419,4 +421,212 @@ func TestEmbeddedNamedListenersMatchClientOnlyContract(t *testing.T) {
 			t.Fatalf("%s: %v", kind, err)
 		}
 	}
+}
+
+// Real concurrent TCP and UDP traffic through the same mixed listener, with a
+// separate deterministic admitted-worker barrier on the config mutation.
+// A reload must join the old generation before it even starts the parser.
+func TestReloadQuiescesTrafficBeforeParsing(t *testing.T) {
+	defer Stop()
+	tcpServer, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tcpServer.Close()
+	go func() {
+		for {
+			c, err := tcpServer.Accept()
+			if err != nil {
+				return
+			}
+			go func() { defer c.Close(); _, _ = io.Copy(c, c) }()
+		}
+	}()
+	udpServer, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer udpServer.Close()
+	go func() {
+		var buf [1024]byte
+		for {
+			n, addr, err := udpServer.ReadFrom(buf[:])
+			if err != nil {
+				return
+			}
+			_, _ = udpServer.WriteTo(buf[:n], addr)
+		}
+	}()
+	// Use a single shared port and real DNS/host lookups in both pathways,
+	// then toggle the sniffer and host resolver while old flows are active.
+	port := pickPort(t)
+	conf := yamlFor(port)
+	oldConfig := conf + "hosts: {reload.test: 127.0.0.1}\n"
+	newConfig := conf + "hosts: {reload.test: 127.0.0.1, new.test: 127.0.0.1}\nsniffer: {enable: true, sniff: {HTTP: {ports: [80]}}}\n"
+	if err := Start(oldConfig, -1); err != nil {
+		t.Fatal(err)
+	}
+	proxyAddr := fmt.Sprintf("127.0.0.1:%d", port)
+	connect := func() net.Conn {
+		t.Helper()
+		c, err := net.DialTimeout("tcp", proxyAddr, time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+		destination := fmt.Sprintf("reload.test:%d", tcpServer.Addr().(*net.TCPAddr).Port)
+		if _, err := socks5.ClientHandshake(c, socks5.ParseAddr(destination), socks5.CmdConnect, nil); err != nil {
+			c.Close()
+			t.Fatal(err)
+		}
+		return c
+	}
+	tcp := connect()
+	defer tcp.Close()
+	udp, err := net.Dial("udp", proxyAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer udp.Close()
+	payload := []byte("reload-probe")
+	destination := fmt.Sprintf("reload.test:%d", udpServer.LocalAddr().(*net.UDPAddr).Port)
+	packet, err := socks5.EncodeUDPPacket(socks5.ParseAddr(destination), payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tcpRound := func(c net.Conn) error {
+		if _, err := c.Write(payload); err != nil {
+			return err
+		}
+		buf := make([]byte, len(payload))
+		_, err := io.ReadFull(c, buf)
+		if err == nil && string(buf) != string(payload) {
+			return fmt.Errorf("TCP echo: %q", buf)
+		}
+		return err
+	}
+	udpRound := func() error {
+		_ = udp.SetDeadline(time.Now().Add(300 * time.Millisecond))
+		if _, err := udp.Write(packet); err != nil {
+			return err
+		}
+		var buf [1024]byte
+		n, err := udp.Read(buf[:])
+		if err != nil {
+			return err
+		}
+		_, data, err := socks5.DecodeUDPPacket(buf[:n])
+		if err == nil && string(data) != string(payload) {
+			return fmt.Errorf("UDP echo: %q", data)
+		}
+		return err
+	}
+	requireUDP := func() {
+		t.Helper()
+		// An idle read spanning a generation boundary is intentionally dropped.
+		for tries := 0; tries < 10; tries++ {
+			if err := udpRound(); err == nil {
+				return
+			}
+		}
+		t.Fatal("UDP echo did not recover")
+	}
+	if err := tcpRound(tcp); err != nil {
+		t.Fatal(err)
+	}
+	requireUDP()
+	if err := UpdateConfig("not: [valid"); err == nil {
+		t.Fatal("invalid YAML accepted")
+	}
+	if err := tcpRound(tcp); err != nil {
+		t.Fatalf("malformed YAML interrupted an existing connection: %v", err)
+	}
+	done := make(chan struct{})
+	var traffic sync.WaitGroup
+	traffic.Add(2)
+	go func() {
+		defer traffic.Done()
+		for {
+			select {
+			case <-done:
+				return
+			default:
+			}
+			if tcpRound(tcp) != nil {
+				return
+			}
+		}
+	}()
+	go func() {
+		defer traffic.Done()
+		for {
+			select {
+			case <-done:
+				return
+			default:
+			}
+			_ = udpRound()
+		}
+	}()
+	var stopOnce sync.Once
+	stopTraffic := func() { stopOnce.Do(func() { close(done) }); traffic.Wait() }
+	defer func() { tcp.Close(); stopTraffic() }()
+	left, right := net.Pipe()
+	defer right.Close()
+	_, release := tunnel.Tunnel.BindTCPIngress(left, func() bool { return false })
+	if release == nil {
+		t.Fatal("barrier was not admitted")
+	}
+	var once sync.Once
+	finish := func() { once.Do(release) }
+	defer finish()
+	oldHosts := resolver.DefaultHosts
+	updated := make(chan error, 1)
+	go func() { updated <- UpdateConfig(newConfig) }()
+	_ = right.SetReadDeadline(time.Now().Add(5 * time.Second))
+	var b [1]byte
+	if _, err := right.Read(b[:]); !errors.Is(err, io.EOF) {
+		t.Fatalf("reload did not cancel pending ingress: %v", err)
+	}
+	if resolver.DefaultHosts != oldHosts {
+		t.Fatal("hosts replaced before worker exit")
+	}
+	select {
+	case <-updated:
+		t.Fatal("reload completed before an admitted worker exited")
+	default:
+	}
+	finish()
+	select {
+	case err := <-updated:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("reload failed to complete after admission drained")
+	}
+	stopTraffic()
+	if _, ok := resolver.DefaultHosts.Search("new.test", false); !ok {
+		t.Fatal("new host missing")
+	}
+	fresh := connect()
+	defer fresh.Close()
+	if err := tcpRound(fresh); err != nil {
+		t.Fatal(err)
+	}
+	requireUDP()
+	// Semantic parser failure must preserve the active resolver and reopen admission.
+	invalid := fmt.Sprintf("mixed-port: %d\nrules:\n  - MATCH,nonexistent\n", port)
+	if err := UpdateConfig(invalid); err == nil || State() != "running" {
+		t.Fatalf("invalid reload discarded active state: %v", err)
+	}
+	if _, ok := resolver.DefaultHosts.Search("new.test", false); !ok {
+		t.Fatal("invalid reload changed active hosts")
+	}
+	afterError := connect()
+	defer afterError.Close()
+	if err := tcpRound(afterError); err != nil {
+		t.Fatal(err)
+	}
+	requireUDP()
 }

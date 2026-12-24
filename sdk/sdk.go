@@ -101,6 +101,10 @@ func requireRunning() error {
 // configured rule/geodata assets. Server-only/global host mutations are not
 // supported by the embedded client API; the standalone executable is unchanged.
 func parseConfig(yaml string) (*config.Config, error) {
+	return parseConfigBefore(yaml, nil)
+}
+
+func parseConfigBefore(yaml string, beforeParse func()) (*config.Config, error) {
 	if err := requireInit(); err != nil {
 		return nil, err
 	}
@@ -157,6 +161,9 @@ func parseConfig(yaml string) (*config.Config, error) {
 			ca.SwapRoots(nil)
 		}
 	}()
+	if beforeParse != nil {
+		beforeParse()
+	}
 	cfg, err := config.ParseRawConfig(raw)
 	if err != nil {
 		return nil, err
@@ -344,26 +351,36 @@ func startLocked(cfg *config.Config, device tun.Tun, open func(LC.Tun, C.Tunnel,
 	return nil
 }
 
-// UpdateConfig parses first, then applies the new config through the core. A
-// parse/geometry failure keeps the old configuration. An actual runtime bind
-// or provider failure stops the engine instead of reporting a false success.
-// TUN geometry is immutable across reload; use Restart and update host routes.
+// quiesceLocked closes admission and joins every admitted flow before a
+// parser or reload mutates the core's process-global routing/DNS defaults.
+// The listeners and host TUN stay bound, but existing flows reconnect.
+func quiesceLocked() {
+	tunnel.OnSuspend()
+	tunnel.EndEmbeddedFlows()
+	statistic.DefaultManager.Range(func(c statistic.Tracker) bool { _ = c.Close(); return true })
+	tunnel.WaitEmbeddedFlows()
+}
+
+// UpdateConfig preserves the old configuration on validation failures.
+// Once full parsing starts, active flows may be closed even on a rejected
+// candidate. TUN geometry is immutable across reload.
 func UpdateConfig(yaml string) error {
 	mu.Lock()
 	defer mu.Unlock()
 	if err := requireRunning(); err != nil {
 		return err
 	}
-	// Pause new flows during the existing core parser's temporary default
-	// updates. Already accepted flows may see the core's normal reload
-	// behavior; this is not a transactional per-connection config snapshot.
-	tunnel.OnSuspend()
+	paused := false
 	defer func() {
-		if configActive != nil {
+		if paused && configActive != nil {
+			tunnel.BeginEmbeddedFlows()
 			tunnel.OnRunning()
 		}
 	}()
-	cfg, err := parseConfig(yaml)
+	cfg, err := parseConfigBefore(yaml, func() {
+		quiesceLocked()
+		paused = true
+	})
 	if err != nil {
 		return err
 	}
@@ -378,6 +395,9 @@ func UpdateConfig(yaml string) error {
 	old := configActive
 	cfg.General.Tun = LC.Tun{}
 	configActive = cfg
+	// Internal provider loads need a fresh run; external admission remains suspended.
+	tunnel.BeginEmbeddedFlows()
+	paused = false
 	if err = executor.ApplyEmbeddedConfig(cfg, nil); err != nil {
 		closeCandidate(old)
 		return errors.Join(err, stopLocked())
@@ -391,20 +411,25 @@ func UpdateConfig(yaml string) error {
 	return nil
 }
 
-// Restart validates before stopping. The caller must pass a live FD again
+// Restart validates before replacing the engine (full parsing may interrupt active flows).
+// The caller must pass a live FD again
 // if using external Android VPN. On iOS use Stop then StartPacketFlow.
 func Restart(yaml string, tunFD int32) error {
 	mu.Lock()
 	defer mu.Unlock()
-	if configActive != nil {
-		tunnel.OnSuspend()
-		defer func() {
-			if configActive != nil {
-				tunnel.OnRunning()
-			}
-		}()
-	}
-	cfg, err := parseConfig(yaml)
+	paused := false
+	defer func() {
+		if paused && configActive != nil {
+			tunnel.BeginEmbeddedFlows()
+			tunnel.OnRunning()
+		}
+	}()
+	cfg, err := parseConfigBefore(yaml, func() {
+		if configActive != nil {
+			quiesceLocked()
+			paused = true
+		}
+	})
 	if err != nil {
 		return err
 	}
@@ -415,6 +440,7 @@ func Restart(yaml string, tunFD int32) error {
 		closeCandidate(cfg)
 		return err
 	}
+	paused = false
 	if err = stopLocked(); err != nil {
 		if device != nil {
 			_ = device.Close()
@@ -459,12 +485,9 @@ func ResetNetwork() error {
 	if err := requireRunning(); err != nil {
 		return err
 	}
-	tunnel.OnSuspend()
-	tunnel.EndEmbeddedFlows()
+	quiesceLocked()
 	iface.FlushCache()
 	resolver.ResetConnection()
-	statistic.DefaultManager.Range(func(c statistic.Tracker) bool { _ = c.Close(); return true })
-	tunnel.WaitEmbeddedFlows()
 	tunnel.BeginEmbeddedFlows()
 	tunnel.OnRunning()
 	return nil

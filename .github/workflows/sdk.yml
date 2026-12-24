@@ -34,8 +34,8 @@ jobs:
         run: CGO_ENABLED=0 go test -mod=readonly -tags with_gvisor -count=1 ./...
       - name: SDK tests under race detector
         run: CGO_ENABLED=1 go test -mod=readonly -race -tags with_gvisor -count=1 ./sdk/...
-      - name: Embedded tunnel lifecycle under race detector
-        run: CGO_ENABLED=1 go test -mod=readonly -race -tags with_gvisor -count=1 -run "TestEmbedded|TestUDPHandoff" ./tunnel
+      - name: Embedded tunnel and listener lifecycle under race detector
+        run: CGO_ENABLED=1 go test -mod=readonly -race -tags with_gvisor -count=1 -run "TestEmbedded|TestUDPHandoff" ./tunnel ./listener/socks ./listener/sing_tun
       - name: Core executable regression build
         run: CGO_ENABLED=0 go build -mod=readonly -tags with_gvisor -trimpath -o "$RUNNER_TEMP/citrus" .
 
