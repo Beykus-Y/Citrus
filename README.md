@@ -29,23 +29,23 @@ apps. The config is the same as mihomo's, so yours will most likely work as it i
 mihomo was written as a client: one device, one person. On a mikan node the core is a
 server for many people at once, and it needs to know each of them.
 
-- **[Knows every user.](https://getmikan.github.io/Citrus/en/start/user-stats/)** Each
+- 👥 **[Knows every user.](https://getmikan.github.io/Citrus/en/start/user-stats/)** Each
   person's traffic and addresses are counted inside the core. It reports what matters, such
   as a used-up quota, on its own, and Prometheus metrics show how things are going.
-- **[Enforces limits itself.](https://getmikan.github.io/Citrus/en/start/user-limits/)**
+- 🚦 **[Enforces limits itself.](https://getmikan.github.io/Citrus/en/start/user-limits/)**
   Speed, connections, addresses, quota and term are limited on the server, and no client
   config gets around them. When the term ends, a narrow way in can stay open so the person
   can renew without a rush.
-- **[Changes users on the fly.](https://getmikan.github.io/Citrus/en/start/inbound-users/)**
+- 🔄 **[Changes users on the fly.](https://getmikan.github.io/Citrus/en/start/inbound-users/)**
   A new user connects right away, and a removed one loses their connections at once. The
   listener keeps running, and nobody else notices.
-- **[Speaks Xray.](https://getmikan.github.io/Citrus/en/compatibility/)** Post-quantum
+- 🤝 **[Speaks Xray.](https://getmikan.github.io/Citrus/en/compatibility/)** Post-quantum
   REALITY, XHTTP, ECH and fallbacks work the way Xray apps expect. Automated tests run real
   Xray, mihomo and sing-box clients against a Citrus server.
-- **[Finds a way through.](https://getmikan.github.io/Citrus/en/start/chains/)** A cascade
+- 🧭 **[Finds a way through.](https://getmikan.github.io/Citrus/en/start/chains/)** A cascade
   carries traffic through several servers and shows which hop broke. Outbound desync and
   ClientHello fragmentation help in networks with DPI.
-- **[Closed by default.](https://getmikan.github.io/Citrus/en/security/)** The controller
+- 🔒 **[Closed by default.](https://getmikan.github.io/Citrus/en/security/)** The controller
   opens no port without a key, and an update installs only builds that carry the release
   signature. Servers get a profile without root.
 
