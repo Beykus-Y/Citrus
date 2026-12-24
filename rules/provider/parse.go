@@ -16,6 +16,7 @@ type ruleProviderSchema struct {
 	Behavior     string              `provider:"behavior"`
 	Path         string              `provider:"path,omitempty"`
 	URL          string              `provider:"url,omitempty"`
+	FallbackURLs []string            `provider:"fallback-urls,omitempty"`
 	Proxy        string              `provider:"proxy,omitempty"`
 	Format       string              `provider:"format,omitempty"`
 	Interval     int                 `provider:"interval,omitempty"`
@@ -56,7 +57,13 @@ func ParseRuleProvider(name string, mapping map[string]any, parse common.ParseRu
 				return nil, C.Path.ErrNotSafePath(path)
 			}
 		}
-		vehicle = resource.NewHTTPVehicle(schema.URL, path, schema.Proxy, schema.Header, resource.DefaultHttpTimeout, schema.SizeLimit)
+		fallbackURLs, err := resource.ParseFallbackURLs(schema.URL, schema.FallbackURLs)
+		if err != nil {
+			return nil, err
+		}
+		httpVehicle := resource.NewHTTPVehicle(schema.URL, path, schema.Proxy, schema.Header, resource.DefaultHttpTimeout, schema.SizeLimit)
+		httpVehicle.SetFallbackURLs(name, fallbackURLs)
+		vehicle = httpVehicle
 	case "inline":
 		return NewInlineProvider(name, behavior, schema.Payload, parse)
 	default:

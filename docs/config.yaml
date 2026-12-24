@@ -2025,6 +2025,13 @@ proxy-providers:
   provider1:
     type: http # http 的 path 可空置，默认储存路径为 homedir 的 proxies 文件夹，文件名为 url 的 md5
     url: "url"
+    # Mirrors to try in order, at most 8, when `url` fails: no connection, a status other than 2xx, a body over
+    # size-limit, or a document without usable proxies. Every update starts from `url` again. `url` gets the usual
+    # 20 s, all addresses together 60 s. The other options hold for every address, but the Authorization,
+    # Proxy-Authorization and Cookie headers go only to the scheme and host of `url`.
+    # This is not the health-check url: it does not affect how the proxies are tested.
+    # fallback-urls:
+    #   - "https://mirror.example/sub"
     interval: 3600
     path: ./provider1.yaml # 默认只允许存储在 citrus 的 Home Dir，如果想存储到其他位置，请通过设置 SAFE_PATHS 环境变量指定额外的安全路径。该环境变量的语法同本操作系统的PATH环境变量解析规则（即Windows下以分号分割，其他系统下以冒号分割）
     proxy: DIRECT
@@ -2156,6 +2163,8 @@ rule-providers:
     path: /path/to/save/file.yaml # 默认只允许存储在 citrus 的 Home Dir，如果想存储到其他位置，请通过设置 SAFE_PATHS 环境变量指定额外的安全路径。该环境变量的语法同本操作系统的PATH环境变量解析规则（即Windows下以分号分割，其他系统下以冒号分割）
     type: http # http 的 path 可空置，默认储存路径为 homedir 的 rules 文件夹，文件名为 url 的 md5
     url: "url"
+    # fallback-urls: # mirrors tried in order when `url` fails, see provider1 above; a file without rules is a failure too
+    #   - "https://mirror.example/rules.yaml"
     proxy: DIRECT
     # size-limit: 10240 # 限制下载文件最大为10kb，超出则本次更新失败（不会截断）；默认为0即使用 64MiB 上限，-1 为不限制
   rule2:

@@ -27,8 +27,28 @@ The full reference is [`docs/config.yaml`](https://github.com/getmikan/Citrus/bl
 | `sniffer` | Domain detection from traffic (TLS, HTTP, QUIC) and BitTorrent detection for the `PROTOCOL` rule. `skip-threshold` sets after how many failures a destination is no longer sniffed. |
 | `proxies`, `proxy-groups`, `proxy-providers` | Outbound proxies, selection groups and remote proxy sets. A `type: chain` group builds a cascade, see [Chains](/Citrus/en/start/chains/). A `type: desync` proxy is a direct connection for networks with DPI filtering, see [Desync outbound](/Citrus/en/start/desync/). |
 | `rules`, `sub-rules`, `rule-providers` | Routing rules and remote rule sets. |
+| `fallback-urls` of an HTTP provider | Mirrors for the file of a proxy or rule provider, see [Provider mirrors](#provider-mirrors). |
 | `listeners`, `tunnels` | Extra inbounds, including server protocols. TCP listeners can listen on a unix socket (`listen: unix:/path`, with the mode set by `unix-mode`) and accept the [PROXY protocol](#proxy-protocol). |
 | `geox-url`, `geo-auto-update` | Where and how often to update geodata. |
+
+## Provider mirrors
+
+If the server with your subscription or rule list goes down, the core can take the file from another address:
+
+```yaml
+proxy-providers:
+  main:
+    type: http
+    url: https://sub.example.com/s/TOKEN
+    fallback-urls:
+      - https://mirror.example.net/s/TOKEN
+```
+
+`rule-providers` take the same option. The addresses are tried in order, up to 8, and every update starts from `url` again. The core moves on when there is no connection, the status is not 2xx, the file is larger than `size-limit`, or the file is not usable: a subscription without proxies, a rule list without rules, an HTML page. If no address works, the copy from the last update stays.
+
+`url` gets the usual 20 seconds, and all addresses together 60. `proxy`, `size-limit` and `header` hold for every address, except that the `Authorization`, `Proxy-Authorization` and `Cookie` headers go only to the scheme and host of `url`. Traffic and expiry shown for a subscription come from the address that was used. The log names the addresses by host only.
+
+This is about where the file comes from. The address that proxies are tested with is `health-check.url`.
 
 ## PROXY protocol
 
