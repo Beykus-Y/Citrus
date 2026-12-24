@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -33,6 +34,7 @@ const (
 // The library's defaults, shown in the API.
 const (
 	desyncDefaultFakeTimeout      = 3 * time.Second
+	desyncDefaultFakeHold         = 20 * time.Millisecond
 	desyncDefaultSplitWaitTimeout = 2 * time.Second
 )
 
@@ -62,6 +64,9 @@ type DesyncOption struct {
 	TLSRec     string `proxy:"tlsrec,omitempty"`
 	Split      string `proxy:"split,omitempty"`
 	SplitDelay int    `proxy:"split-delay,omitempty"` // milliseconds between split writes
+	// RecordVersion is the version in the headers of the TLS records that
+	// carry the ClientHello, "0x0301" to "0x0304"; empty keeps the client's.
+	RecordVersion string `proxy:"record-version,omitempty"`
 	// SplitWait is "sent" or "acked": before each further split piece, wait
 	// until the kernel reports the earlier bytes as transmitted or
 	// acknowledged. It is never replaced by a timed pause.
@@ -111,6 +116,10 @@ type DesyncFakeOption struct {
 	AutoTTL *DesyncAutoTTLOption `proxy:"auto-ttl,omitempty"`
 	Prefix  int                  `proxy:"prefix,omitempty"`  // after record fragmentation; negative counts from the end, 0 = -1
 	Timeout int                  `proxy:"timeout,omitempty"` // milliseconds for the native send; 0 = library default (3 s)
+	// Hold is how many milliseconds the fake bytes stay in place after the
+	// kernel reports them sent, since the segment may still wait in a local
+	// queue. Linux and Android; 0 = library default (20 ms).
+	Hold int `proxy:"hold,omitempty"`
 	// Decoy ClientHello: another server name (one drawn per connection;
 	// '*', '?' and '#' are random), fresh random values, built from the
 	// connection's own hello, started at a later byte.
@@ -359,12 +368,16 @@ func (d *Desync) MarshalJSON() ([]byte, error) {
 		"tlsrec":             desyncPositions(o.TLSRec),
 		"split":              desyncPositions(o.Split),
 		"split-delay":        o.SplitDelay.Milliseconds(),
+		"record-version":     nil,
 		"split-wait":         o.SplitWait.String(),
 		"split-wait-timeout": int64(0),
 		"disorder":           o.Disorder,
 		"oob":                nil,
 		"random":             nil,
 		"fake":               nil,
+	}
+	if o.RecordVersion != 0 {
+		tcp["record-version"] = fmt.Sprintf("%#04x", o.RecordVersion)
 	}
 	if o.SplitWait != desync.SplitWaitNone || o.Disorder {
 		timeout := o.SplitWaitTimeout
@@ -397,6 +410,7 @@ func (d *Desync) MarshalJSON() ([]byte, error) {
 			"auto-ttl":      nil,
 			"prefix":        fake.Prefix,
 			"timeout":       timeout.Milliseconds(),
+			"hold":          cmp.Or(fake.Hold, desyncDefaultFakeHold).Milliseconds(),
 			"sni":           append([]string{}, fake.SNI...),
 			"randomize":     fake.Randomize,
 			"from-original": fake.FromOriginal,
@@ -531,6 +545,13 @@ func (o DesyncOption) tcpOptions(caps desync.Capabilities) (opts desync.Options,
 	if opts.Split, err = parseDesyncPositions(o.Split); err != nil {
 		return opts, fmt.Errorf("split: %w", err)
 	}
+	if o.RecordVersion != "" {
+		v, err := strconv.ParseUint(o.RecordVersion, 0, 16)
+		if err != nil || v < 0x0301 || v > desync.VersionTLS13Record {
+			return opts, fmt.Errorf("record-version must be 0x0301 to 0x0304, not %q", o.RecordVersion)
+		}
+		opts.RecordVersion = uint16(v)
+	}
 	if r := o.Random; r != nil {
 		opts.Random = &desync.RandomOptions{Seed: r.Seed}
 		if opts.Random.TLSRec, err = parseDesyncRandomCuts("tlsrec", r.TLSRec); err != nil {
@@ -615,10 +636,15 @@ func (o DesyncOption) tcpOptions(caps desync.Capabilities) (opts desync.Options,
 		if err != nil {
 			return opts, err
 		}
+		hold, err := desyncMilliseconds("fake hold", f.Hold, desyncMaxFakeTimeout)
+		if err != nil {
+			return opts, err
+		}
 		opts.Fake = &desync.FakeOptions{
 			TTL:          f.TTL,
 			Prefix:       f.Prefix,
 			Timeout:      timeout,
+			Hold:         hold,
 			SNI:          f.SNI,
 			Randomize:    f.Randomize,
 			FromOriginal: f.FromOriginal,
@@ -639,6 +665,9 @@ func (o DesyncOption) tcpOptions(caps desync.Capabilities) (opts desync.Options,
 	}
 	if err := opts.Validate(); err != nil {
 		return opts, err
+	}
+	if inert := opts.InertPositions(); len(inert) > 0 {
+		log.Warnln("[desync] %s: these positions cut no ClientHello and do nothing: %s", o.Name, strings.Join(inert, ", "))
 	}
 	if len(conditional) > 0 {
 		log.Infoln("[desync] %s: %s on %s is verified per connection: a socket that cannot observe its unsent bytes fails the connection before anything is sent",
@@ -761,7 +790,7 @@ func newDesync(option DesyncOption, caps desync.Capabilities) (*Desync, error) {
 		return nil, err
 	}
 	if !tcp.Enabled() && udp == nil {
-		return nil, errors.New("set at least one of tlsrec, split, random, fake or udp")
+		return nil, errors.New("set at least one of tlsrec, split, random, record-version, fake or udp")
 	}
 	d := &Desync{
 		Direct: &Direct{

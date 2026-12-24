@@ -1887,6 +1887,7 @@ proxies: # socks5
   #   tlsrec: "1+s"              # split the ClientHello into TLS records here
   #   split: "2"                 # optional: send it in separate TCP writes
   #   split-delay: 0             # ms between those writes, 0-1000
+  #   record-version: "0x0304"   # version in the headers of the records that carry the ClientHello, 0x0301-0x0304; unset: as the client sent it. An old server may refuse an unusual one
   #   split-wait: sent           # sent | acked: before each further piece, wait until the kernel reports the earlier bytes sent/acknowledged (macOS: acked only; Android: sent is checked per connection)
   #   split-wait-timeout: 2000   # ms per wait (also bounds disorder), 0-60000, default 2000
   #   disorder: true             # the first split piece goes out with hop limit 1 and is retransmitted later (needs split; Android: checked per connection)
@@ -1903,6 +1904,7 @@ proxies: # socks5
   #     auto-ttl: { delta: 1, min: 3, max: 20 } # TTL = hops to the server - delta, from the SYN-ACK; observable on Linux/Android over IPv6 only; {} = these defaults
   #     prefix: -1               # end of the fake piece after record splitting, negative from the end
   #     timeout: 3000            # ms for the native send
+  #     hold: 20                 # Linux, Android: ms the decoy stays in place after the kernel reports it sent, below timeout; the rest of the ClientHello waits for it
   #     sni: [www.example.com, "cdn-##.example.net"] # decoy ClientHello for one of these names; * ? # are random characters
   #     randomize: true          # fresh random, session ID and key shares in the decoy
   #     from-original: false     # build the decoy from the real ClientHello (needs sni or randomize)
