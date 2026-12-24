@@ -246,34 +246,44 @@ func (d *Desync) ListenPacketContext(ctx context.Context, metadata *C.Metadata) 
 	guard := egress.For(metadata)
 	if d.bindings != nil && guard == nil {
 		if owner, ok := d.bindingOwner(metadata); ok {
-			return d.listenBound(ctx, metadata, owner)
+			pc, err := d.listenBound(ctx, metadata, owner)
+			if !errors.Is(err, errDesyncBindingLimit) {
+				return pc, err
+			}
+			// too many sessions to track: this one gets an ordinary socket
 		}
 	}
-	pc, err := d.listenPacket(ctx, metadata)
+	out, err := d.listenDesync(ctx, metadata)
 	if err != nil {
 		return nil, err
 	}
-	var out net.PacketConn = pc
-	if d.udp != nil {
-		// The wrapper owns the socket for its whole lifetime: it changes the
-		// hop limit around the fake datagrams, so nothing may write to the
-		// socket beside it. Peer state lives with the socket and ends with it.
-		wrapped, err := desync.WrapPacketConn(pc, *d.udp)
-		if err != nil {
-			_ = pc.Close()
-			return nil, err
-		}
-		out = &desyncPacketConn{wrapped}
-		if metadata.Type != C.INNER {
-			// the controller's own probes are no application traffic
-			out = &desyncObservedPacketConn{PacketConn: out, activity: d.activity}
-		}
+	if d.udp != nil && metadata.Type != C.INNER {
+		// the controller's own probes are no application traffic
+		out = &desyncObservedPacketConn{PacketConn: out, activity: d.activity}
 	}
 	if guard != nil {
 		// outside the wrapper, so a blocked peer gets no fake datagrams either
 		out = egress.NewPacketConn(out, guard)
 	}
 	return d.loopBack.NewPacketConn(NewPacketConn(out, d)), nil
+}
+
+// listenDesync opens the socket of a UDP session to the resolved metadata,
+// with the burst of the udp option.
+func (d *Desync) listenDesync(ctx context.Context, metadata *C.Metadata) (net.PacketConn, error) {
+	pc, err := d.listenPacket(ctx, metadata)
+	if err != nil || d.udp == nil {
+		return pc, err
+	}
+	// The wrapper owns the socket for its whole lifetime: it changes the
+	// hop limit around the fake datagrams, so nothing may write to the
+	// socket beside it. Peer state lives with the socket and ends with it.
+	wrapped, err := desync.WrapPacketConn(pc, *d.udp)
+	if err != nil {
+		_ = pc.Close()
+		return nil, err
+	}
+	return &desyncPacketConn{wrapped}, nil
 }
 
 // ResolveUDP implements ProxyAdapter: DIRECT's resolution, then the default
