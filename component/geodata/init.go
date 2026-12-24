@@ -26,6 +26,11 @@ var (
 	initGeoIP   int
 	initASN     bool
 
+	// What pinStamp gave for the databases when they were last checked.
+	geoSiteChecked string
+	geoIPChecked   string
+	asnChecked     string
+
 	initGeoSiteMutex sync.Mutex
 	initGeoIPMutex   sync.Mutex
 	initASNMutex     sync.Mutex
@@ -142,7 +147,54 @@ func downloadToPathLimitVerified(url string, path string, limit int64, asset Ass
 	if err = os.Chmod(tmpPath, 0o644); err != nil {
 		return err
 	}
-	return os.Rename(tmpPath, path)
+	return installAsset(asset, tmpPath, path)
+}
+
+// installAsset renames the downloaded database into place and drops what was
+// loaded from the old one, so that the next lookup reads the new file. Only the
+// rename runs while the MMDB lookups wait: the download itself can go through
+// the rules.
+func installAsset(asset AssetType, tmpPath, path string) error {
+	rename := func() error { return os.Rename(tmpPath, path) }
+	switch asset {
+	case AssetMMDB:
+		return mmdb.ReplaceIP(rename)
+	case AssetASN:
+		return mmdb.ReplaceASN(rename)
+	}
+	if err := rename(); err != nil {
+		return err
+	}
+	switch asset {
+	case AssetGeoIP:
+		ClearGeoIPCache()
+	case AssetGeoSite:
+		ClearGeoSiteCache()
+	}
+	return nil
+}
+
+// pinStamp identifies the configured pin of asset and the file at path it
+// applies to, "" without a pin. The Init functions run for every rule and check
+// the file against the pin again only when the stamp changed: a reload set
+// another pin, or the file was replaced while no pin was set.
+func pinStamp(asset AssetType, path string) string {
+	pin := CurrentVerificationPolicy().pin(asset)
+	if pin == "" {
+		return ""
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return pin
+	}
+	return fmt.Sprintf("%s %d %d", pin, info.Size(), info.ModTime().UnixNano())
+}
+
+// pinUnchecked reports whether a pin is set that the file at path was not
+// checked against yet.
+func pinUnchecked(asset AssetType, path, checked string) bool {
+	stamp := pinStamp(asset, path)
+	return stamp != "" && stamp != checked
 }
 
 func validateGeoDataFile(asset AssetType, path string) error {
@@ -188,7 +240,7 @@ func InitGeoSite() error {
 		log.Infoln("Download GeoSite.dat finish")
 		initGeoSite = false
 	}
-	if !initGeoSite {
+	if !initGeoSite || pinUnchecked(AssetGeoSite, C.Path.GeoSite(), geoSiteChecked) {
 		authErr := verifyExistingAsset(AssetGeoSite, C.Path.GeoSite())
 		if err := Verify(C.GeositeName); err != nil || authErr != nil {
 			log.Warnln("GeoSite.dat is invalid or unauthenticated, download replacement: %s", errors.Join(err, authErr))
@@ -197,6 +249,7 @@ func InitGeoSite() error {
 			}
 		}
 		initGeoSite = true
+		geoSiteChecked = pinStamp(AssetGeoSite, C.Path.GeoSite())
 	}
 	return nil
 }
@@ -215,7 +268,7 @@ func InitGeoIP() error {
 			initGeoIP = 0
 		}
 
-		if initGeoIP != 1 {
+		if initGeoIP != 1 || pinUnchecked(AssetGeoIP, C.Path.GeoIP(), geoIPChecked) {
 			authErr := verifyExistingAsset(AssetGeoIP, C.Path.GeoIP())
 			if err := Verify(C.GeoipName); err != nil || authErr != nil {
 				log.Warnln("GeoIP.dat is invalid or unauthenticated, download replacement: %s", errors.Join(err, authErr))
@@ -224,6 +277,7 @@ func InitGeoIP() error {
 				}
 			}
 			initGeoIP = 1
+			geoIPChecked = pinStamp(AssetGeoIP, C.Path.GeoIP())
 		}
 		return nil
 	}
@@ -235,7 +289,7 @@ func InitGeoIP() error {
 		}
 	}
 
-	if initGeoIP != 2 {
+	if initGeoIP != 2 || pinUnchecked(AssetMMDB, C.Path.MMDB(), geoIPChecked) {
 		if !mmdb.Verify(C.Path.MMDB()) || verifyExistingAsset(AssetMMDB, C.Path.MMDB()) != nil {
 			log.Warnln("MMDB invalid, download authenticated replacement")
 			if err := downloadToPath(AssetMMDB, MmdbUrl(), C.Path.MMDB(), func(path string) error { return validateGeoDataFile(AssetMMDB, path) }); err != nil {
@@ -243,6 +297,7 @@ func InitGeoIP() error {
 			}
 		}
 		initGeoIP = 2
+		geoIPChecked = pinStamp(AssetMMDB, C.Path.MMDB())
 	}
 	return nil
 }
@@ -259,7 +314,7 @@ func InitASN() error {
 		log.Infoln("Download ASN.mmdb finish")
 		initASN = false
 	}
-	if !initASN {
+	if !initASN || pinUnchecked(AssetASN, C.Path.ASN(), asnChecked) {
 		if !mmdb.Verify(C.Path.ASN()) || verifyExistingAsset(AssetASN, C.Path.ASN()) != nil {
 			log.Warnln("ASN invalid, download authenticated replacement")
 			if err := downloadToPath(AssetASN, ASNUrl(), C.Path.ASN(), func(path string) error { return validateGeoDataFile(AssetASN, path) }); err != nil {
@@ -267,6 +322,7 @@ func InitASN() error {
 			}
 		}
 		initASN = true
+		asnChecked = pinStamp(AssetASN, C.Path.ASN())
 	}
 	return nil
 }
