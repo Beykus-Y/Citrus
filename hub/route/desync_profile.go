@@ -202,7 +202,8 @@ func probeDesyncProfileHTTPS(ctx context.Context, group string, urls []*url.URL,
 		} else {
 			m.Process = process
 		}
-		p, err := tunnel.ResolveProfile(ctx, m.Clone(), group)
+		// m becomes the metadata the route was chosen for: dial that
+		p, err := tunnel.ResolveProfile(ctx, m, group)
 		if err != nil {
 			out.Code = "profile_unavailable"
 			return
@@ -213,7 +214,7 @@ func probeDesyncProfileHTTPS(ctx context.Context, group string, urls []*url.URL,
 			return
 		}
 		one, cancel := context.WithTimeout(ctx, desyncProfileHTTPS)
-		err = desyncProfileHead(one, p, m, u)
+		err = desyncProfileHead(one, p, m.Pure(), u)
 		cancel()
 		if err != nil {
 			out.Code = "reserve_https"
@@ -229,9 +230,14 @@ func probeDesyncProfileUDP(ctx context.Context, group C.Proxy, target netip.Addr
 		out.Code = "endpoint_changed"
 		return
 	}
-	p, err := tunnel.ResolveProfile(ctx, m.Clone(), group.Name())
+	// m is a copy and becomes the metadata the route was chosen for: dial that
+	p, err := tunnel.ResolveProfile(ctx, m, group.Name())
 	if err != nil {
 		out.Code = "profile_unavailable"
+		return
+	}
+	if m.DstIP.Unmap() != target.Addr().Unmap() { // hosts changed since
+		out.Code = "endpoint_changed"
 		return
 	}
 	out.Route = desyncProfileKind(p, m)
@@ -245,7 +251,7 @@ func probeDesyncProfileUDP(ctx context.Context, group C.Proxy, target netip.Addr
 	}
 	defer desyncUDPProbeBusy.Store(false)
 	m.Type = C.INNER // the probe is no application's traffic
-	pc, err := p.ListenPacketContext(ctx, m)
+	pc, err := p.ListenPacketContext(ctx, m.Pure())
 	if err != nil {
 		out.Code = "reserve_socket"
 		return

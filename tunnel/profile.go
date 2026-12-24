@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/metacubex/mihomo/component/resolver"
 	C "github.com/metacubex/mihomo/constant"
@@ -23,8 +24,14 @@ import (
 // the proxy named group were on PASS. The rules match as for a connection:
 // rule providers, sub-rules, IN-NAME and the process and address rules, with
 // the process the metadata carries (it is not looked up). A host is resolved
-// when a rule needs its address. Rule mode only. metadata may be changed
-// (address, rematch): pass a copy.
+// when a rule needs its address. Rule mode only.
+//
+// metadata is changed as that of a connection is (address, rematch): pass a
+// copy, and dial the returned proxy with that copy's Pure(). It holds the
+// address the rules matched; with the original, the proxy would resolve the
+// host again and might reach an address with another route. The host stays, so
+// a server that resolves names itself still gets the name, except where a TCP
+// connection goes to the address given in hosts.
 func ResolveProfile(ctx context.Context, metadata *C.Metadata, group string) (C.Proxy, error) {
 	proxy, _, err := resolveProfile(ctx, metadata, group)
 	return proxy, err
@@ -55,7 +62,13 @@ func resolveProfile(ctx context.Context, metadata *C.Metadata, group string) (C.
 
 	resolved := false
 	if node, ok := resolver.DefaultHosts.Search(metadata.Host, false); ok {
-		metadata.DstIP, _ = node.RandIP()
+		// an open connection already has one of the addresses
+		if !slices.Contains(node.IPs, metadata.DstIP) {
+			metadata.DstIP, _ = node.RandIP()
+		}
+		if metadata.NetWork == C.TCP && !resolver.IsFakeIP(metadata.DstIP) {
+			metadata.DNSMode = C.DNSHosts // as handleTCPConn dials it
+		}
 		resolved = true
 	}
 	helper := C.RuleMatchHelper{
