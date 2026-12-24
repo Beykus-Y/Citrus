@@ -248,7 +248,41 @@ type Config struct {
 	TLS           *TLS
 	UserLimits    []statistic.UserLimit
 	Metrics       *Metrics
+	Failed        *FailedConnections
 	EgressGuard   *egress.Options
+}
+
+// FailedConnections is the `failed-connections` section; Size is 0 when it is
+// off.
+type FailedConnections struct {
+	Size   int
+	MaxAge time.Duration
+}
+
+type RawFailedConnections struct {
+	Enable bool `yaml:"enable" json:"enable"`
+	Size   int  `yaml:"size" json:"size"`
+	MaxAge int  `yaml:"max-age" json:"max-age"`
+}
+
+func parseFailedConnections(raw RawFailedConnections) (*FailedConnections, error) {
+	size, maxAge := raw.Size, time.Duration(raw.MaxAge)*time.Second
+	if raw.Size == 0 {
+		size = statistic.DefaultFailedSize
+	}
+	if raw.MaxAge == 0 {
+		maxAge = statistic.DefaultFailedMaxAge
+	}
+	if size < 0 || size > statistic.MaxFailedSize {
+		return nil, fmt.Errorf("failed-connections.size must be 1-%d", statistic.MaxFailedSize)
+	}
+	if raw.MaxAge < 0 || raw.MaxAge > int(statistic.MaxFailedMaxAge/time.Second) {
+		return nil, fmt.Errorf("failed-connections.max-age must be 1-%d seconds", int(statistic.MaxFailedMaxAge/time.Second))
+	}
+	if !raw.Enable {
+		return &FailedConnections{}, nil
+	}
+	return &FailedConnections{Size: size, MaxAge: maxAge}, nil
 }
 
 // Metrics is the `metrics` section and `health-without-auth`.
@@ -585,6 +619,7 @@ type RawConfig struct {
 	Listeners     []map[string]any          `yaml:"listeners" json:"listeners"`
 	UserLimits    []map[string]any          `yaml:"user-limits" json:"user-limits"`
 	Metrics       RawMetrics                `yaml:"metrics" json:"metrics"`
+	Failed        RawFailedConnections      `yaml:"failed-connections" json:"failed-connections"`
 	EgressGuard   RawEgressGuard            `yaml:"egress-guard" json:"egress-guard"`
 	Hosts         map[string]any            `yaml:"hosts" json:"hosts"`
 	DNS           RawDNS                    `yaml:"dns" json:"dns"`
@@ -791,6 +826,10 @@ func ParseRawConfig(rawCfg *RawConfig) (*Config, error) {
 	}
 	config.Controller = controller
 	config.Metrics = parseMetrics(rawCfg)
+	config.Failed, err = parseFailedConnections(rawCfg.Failed)
+	if err != nil {
+		return nil, err
+	}
 	egressGuard, err := parseEgressGuard(rawCfg)
 	if err != nil {
 		return nil, err

@@ -559,6 +559,7 @@ func handleUDPConn(packet C.PacketAdapter) {
 			dialMetadata := metadata.Pure()
 			ctx, cancel := context.WithTimeout(session.context(), C.DefaultUDPTimeout)
 			defer cancel()
+			failed, dialStart := failedHistory()
 			rawPc, err := retry(ctx, func(ctx context.Context) (C.PacketConn, error) {
 				return proxy.ListenPacketContext(ctx, dialMetadata)
 			}, func(err error) {
@@ -568,6 +569,10 @@ func handleUDPConn(packet C.PacketAdapter) {
 			})
 			if err != nil {
 				admission.Release()
+				// a session the limit closed while it was dialed did not fail
+				if failed != nil && session.context().Err() == nil {
+					failed.Add(metadata, rule, proxy, err, dialStart)
+				}
 				return nil, nil, err
 			}
 			logMetadata(metadata, rule, rawPc)
@@ -769,6 +774,7 @@ func dialTCPConn(connCtx C.ConnContext) (C.Conn, context.CancelFunc) {
 	var peekLen int
 
 	ctx, cancel := tcpConnectContext(context.Background())
+	failed, dialStart := failedHistory()
 	remoteConn, err := retry(ctx, func(ctx context.Context) (remoteConn C.Conn, err error) {
 		remoteConn, err = proxy.DialContext(ctx, dialMetadata)
 		if err != nil {
@@ -805,6 +811,9 @@ func dialTCPConn(connCtx C.ConnContext) (C.Conn, context.CancelFunc) {
 	})
 	if err != nil {
 		cancel()
+		if failed != nil {
+			failed.Add(metadata, rule, proxy, err, dialStart)
+		}
 		return nil, nil
 	}
 	logMetadata(metadata, rule, remoteConn)
@@ -853,6 +862,16 @@ func logRejected(metadata *C.Metadata, err error) {
 		suppressed = fmt.Sprintf(" (and %d more since the last line)", limitErr.Suppressed)
 	}
 	log.Infoln("[%s] %s --> %s rejected by the user limits: %s%s", strings.ToUpper(metadata.NetWork.String()), metadata.SourceDetail(), metadata.LogAddress(), limitErr.Detail, suppressed)
+}
+
+// failedHistory returns the history of failed connections and the time now, or
+// nil when it is off.
+func failedHistory() (*statistic.FailedHistory, time.Time) {
+	h := statistic.Failed()
+	if h == nil {
+		return nil, time.Time{}
+	}
+	return h, time.Now()
 }
 
 func logMetadataErr(metadata *C.Metadata, rule C.Rule, proxy C.ProxyAdapter, err error) {

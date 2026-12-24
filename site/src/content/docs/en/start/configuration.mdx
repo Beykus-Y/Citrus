@@ -20,6 +20,7 @@ The full reference is [`docs/config.yaml`](https://github.com/getmikan/Citrus/bl
 | `user-stats` | Per-user traffic accounting for inbounds (on by default), see [User traffic](/Citrus/en/start/user-stats/). |
 | `user-limits` | Limits of inbound users: speed, connections, addresses, quota, expiry, see [User limits](/Citrus/en/start/user-limits/). |
 | `metrics`, `health-without-auth` | Prometheus metrics (`GET /metrics`) and the `/healthz`, `/readyz` probes, see [Metrics and health](/Citrus/en/start/metrics/). |
+| `failed-connections` | A short history of connections that could not be opened, see [Failed connections](/Citrus/en/start/controller/#failed-connections). |
 | `egress-guard` | Keeps the users of the server inbounds away from the private, local and cloud metadata addresses through `DIRECT` (on by default), see [Server without root](/Citrus/en/start/server-profile/#egress-guard). |
 | `tun` | The TUN device and network stack. `udp-session-limit` is how many UDP sessions all TUN inbounds together keep open (4096 by default, `0` means the default); past it the least recently active ones are closed. On Windows see [TUN on Windows](#tun-on-windows). |
 | `dns`, `hosts` | DNS servers (DNSCrypt v2 `sdns://` stamps included), fake IP, policies for DNS queries. |
