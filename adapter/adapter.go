@@ -3,6 +3,7 @@ package adapter
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -18,6 +19,7 @@ import (
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/log"
 
+	"github.com/Nemu-x/desync"
 	"github.com/metacubex/http"
 )
 
@@ -181,7 +183,9 @@ func (p *Proxy) urlTest(ctx context.Context, timeout time.Duration, url string, 
 	var satisfied bool
 
 	defer func() {
-		if err == errNoTransferSlot { // nothing learned about the proxy
+		// Nothing learned about the proxy: the test had no turn, or the fake
+		// of a desync proxy waited behind those of other connections.
+		if err == errNoTransferSlot || errors.Is(err, desync.ErrFakeBusy) {
 			return
 		}
 		alive := err == nil
