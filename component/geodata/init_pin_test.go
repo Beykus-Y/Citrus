@@ -28,11 +28,19 @@ import (
 type database struct {
 	init    func() error
 	path    func() string
+	url     func() string
 	setURL  func(string)
 	pin     func(string) geodata.VerificationPolicy
 	datMode bool
 	build   func(t *testing.T, entry string) []byte
 	holds   func(t *testing.T, entry string) bool
+}
+
+// useURL sets the source and returns the one it replaces.
+func (db database) useURL(url string) string {
+	old := db.url()
+	db.setURL(url)
+	return old
 }
 
 func mustMarshal(t *testing.T, m proto.Message) []byte {
@@ -72,7 +80,7 @@ func buildMMDB(databaseType string, data []byte) []byte {
 
 var databases = map[string]database{
 	"geosite": {
-		init: geodata.InitGeoSite, path: C.Path.GeoSite, setURL: geodata.SetGeoSiteUrl,
+		init: geodata.InitGeoSite, path: C.Path.GeoSite, url: geodata.GeoSiteUrl, setURL: geodata.SetGeoSiteUrl,
 		pin: func(pin string) geodata.VerificationPolicy { return geodata.VerificationPolicy{GeoSite: pin} },
 		build: func(t *testing.T, entry string) []byte {
 			return mustMarshal(t, &router.GeoSiteList{Entry: []*router.GeoSite{{
@@ -87,7 +95,7 @@ var databases = map[string]database{
 		},
 	},
 	"geoip": {
-		init: geodata.InitGeoIP, path: C.Path.GeoIP, setURL: geodata.SetGeoIpUrl, datMode: true,
+		init: geodata.InitGeoIP, path: C.Path.GeoIP, url: geodata.GeoIpUrl, setURL: geodata.SetGeoIpUrl, datMode: true,
 		pin: func(pin string) geodata.VerificationPolicy { return geodata.VerificationPolicy{GeoIP: pin} },
 		build: func(t *testing.T, entry string) []byte {
 			return mustMarshal(t, &router.GeoIPList{Entry: []*router.GeoIP{{
@@ -102,7 +110,7 @@ var databases = map[string]database{
 		},
 	},
 	"mmdb": {
-		init: geodata.InitGeoIP, path: C.Path.MMDB, setURL: geodata.SetMmdbUrl,
+		init: geodata.InitGeoIP, path: C.Path.MMDB, url: geodata.MmdbUrl, setURL: geodata.SetMmdbUrl,
 		pin:   func(pin string) geodata.VerificationPolicy { return geodata.VerificationPolicy{MMDB: pin} },
 		build: func(_ *testing.T, entry string) []byte { return buildMMDB("sing-geoip", mmdbString(entry)) },
 		holds: func(_ *testing.T, entry string) bool {
@@ -111,7 +119,7 @@ var databases = map[string]database{
 		},
 	},
 	"asn": {
-		init: geodata.InitASN, path: C.Path.ASN, setURL: geodata.SetASNUrl,
+		init: geodata.InitASN, path: C.Path.ASN, url: geodata.ASNUrl, setURL: geodata.SetASNUrl,
 		pin: func(pin string) geodata.VerificationPolicy { return geodata.VerificationPolicy{ASN: pin} },
 		build: func(_ *testing.T, entry string) []byte {
 			data := []byte{0xE0 | 2}
