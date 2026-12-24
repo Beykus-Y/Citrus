@@ -3,6 +3,7 @@
 package outbound
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -13,6 +14,7 @@ import (
 	"net"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -135,4 +137,149 @@ func echoThroughRelay(d *Desync, addr net.Addr, config *tls.Config) error {
 		return errors.New("the data changed")
 	}
 	return nil
+}
+
+// recordingServer keeps the bytes of every connection, as they arrive.
+type recordingServer struct {
+	addr     net.Addr
+	accepted atomic.Int32
+	wg       sync.WaitGroup
+	mu       sync.Mutex
+	conns    [][]byte
+}
+
+// newRecordingServer acknowledges at once, or, with lateAck, after about 40 ms
+// as a server further away: the library learns only after the whole hello was
+// sent that the fake arrived, not while it holds the fake.
+func newRecordingServer(t *testing.T, lateAck bool) *recordingServer {
+	t.Helper()
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.%d.%d.1:0", 1+rand.Intn(254), rand.Intn(256)))
+	require.NoError(t, err)
+	s := &recordingServer{addr: ln.Addr()}
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			if lateAck {
+				raw, err := c.(*net.TCPConn).SyscallConn()
+				if err == nil {
+					_ = raw.Control(func(fd uintptr) {
+						_ = syscall.SetsockoptInt(int(fd), syscall.IPPROTO_TCP, syscall.TCP_QUICKACK, 0)
+					})
+				}
+			}
+			s.accepted.Add(1)
+			s.wg.Add(1)
+			go func() {
+				defer s.wg.Done()
+				defer c.Close()
+				_ = c.SetDeadline(time.Now().Add(20 * time.Second))
+				b, _ := io.ReadAll(c)
+				s.mu.Lock()
+				s.conns = append(s.conns, b)
+				s.mu.Unlock()
+			}()
+		}
+	}()
+	t.Cleanup(func() { _ = ln.Close() })
+	return s
+}
+
+// Early data (0-RTT) may be in the same write as the ClientHello. It must
+// reach the server once at most, over all connections: a lost first connection
+// carries none of it, whether or not the application has read anything.
+func TestDesyncLinuxEarlyDataOnce(t *testing.T) {
+	hello := captureClientHello(t)
+	for _, tc := range []struct {
+		name   string
+		option DesyncOption
+		// surely: an acknowledgement proves the arrival of the fake, so every
+		// connection works. With Disorder it may stay unknown.
+		surely bool
+	}{
+		{"fake", DesyncOption{Fake: &DesyncFakeOption{TTL: 3}}, true},
+		{"split-fake", DesyncOption{Split: "1+s", Fake: &DesyncFakeOption{TTL: 3}}, true},
+		{"disorder-fake", DesyncOption{Split: "1", Disorder: true, Fake: &DesyncFakeOption{TTL: 3}}, false},
+	} {
+		for _, size := range []int{1, 100, 16000, maxRedialHello} {
+			for i, cut := range []int{0, 3, len(hello) - 1, len(hello), 0, 3} {
+				lateAck := i >= 4
+				t.Run(fmt.Sprintf("%s/%d/%d/%v", tc.name, size, cut, lateAck), func(t *testing.T) {
+					const conns = 4 // at once, so that all of them meet the case
+					s := newRecordingServer(t, lateAck)
+					d := newTestDesync(t, tc.option)
+					type result struct {
+						mark, stream []byte
+						err          error
+					}
+					results := make([]result, conns)
+					var wg sync.WaitGroup
+					for k := range results {
+						ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+						remote, err := d.DialContext(ctx, desyncMetadata(s.addr))
+						cancel()
+						require.NoError(t, err)
+						require.Eventually(t, func() bool { return int(s.accepted.Load()) > k }, 5*time.Second, time.Millisecond)
+						r := &results[k]
+						r.mark = []byte(fmt.Sprintf("<early data of %d>", k))
+						data := append(append([]byte(nil), r.mark...), make([]byte, size)...)
+						data = append([]byte{0x17, 3, 3, byte(len(data) >> 8), byte(len(data))}, data...)
+						r.stream = append(append([]byte(nil), hello...), data...)
+						wg.Add(1)
+						go func() {
+							defer wg.Done()
+							defer remote.Close()
+							for _, p := range [][]byte{r.stream[:cut], r.stream[cut:]} {
+								if len(p) == 0 {
+									continue
+								}
+								if _, r.err = remote.Write(p); r.err != nil {
+									return
+								}
+							}
+						}()
+					}
+					wg.Wait()
+					// All clients are done. Wait until the server has read every
+					// connection to its end, the second ones included.
+					last, since := int32(-1), time.Now()
+					require.Eventually(t, func() bool {
+						s.mu.Lock()
+						defer s.mu.Unlock()
+						if n := s.accepted.Load(); n != last || int(n) != len(s.conns) {
+							last, since = n, time.Now()
+						}
+						return int(last) >= conns && time.Since(since) > 50*time.Millisecond
+					}, 20*time.Second, 5*time.Millisecond)
+					s.mu.Lock()
+					defer s.mu.Unlock()
+					for k, r := range results {
+						seen, whole := 0, 0
+						for _, b := range s.conns {
+							seen += bytes.Count(b, r.mark)
+							if bytes.Equal(b, r.stream) {
+								whole++
+							}
+						}
+						if r.err != nil {
+							assert.Zero(t, seen, "connection %d failed: %v", k, r.err)
+						} else {
+							assert.Equal(t, 1, seen, "connection %d", k)
+						}
+						if tc.surely && len(r.stream) <= maxRedialHello {
+							assert.NoError(t, r.err, "connection %d", k)
+							assert.Equal(t, 1, whole, "connection %d", k)
+						}
+					}
+					if tc.surely && len(hello)+size <= maxRedialHello/2 {
+						assert.Greater(t, len(s.conns), conns, "the test did not meet the case")
+					}
+				})
+			}
+		}
+	}
 }

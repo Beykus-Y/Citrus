@@ -22,11 +22,17 @@ import (
 // library sends the next ones to that network without a decoy. The first
 // connections to a close server would all fail otherwise.
 //
-// Sending the ClientHello again is safe because no byte of it was understood
-// and nothing was sent after it: the library reports the error before it
-// writes what follows the hello. The redial is over, one way or the other,
-// as soon as the hello was sent, bytes were read by the application, or the
-// first write was no TLS handshake; the connection never changes after that.
+// What the application wrote is sent again, which is safe only because none of
+// it but the ClientHello can have left on the first connection. One write may
+// hold the hello and data after it, TLS 1.3 early data (0-RTT) above all, which
+// a server must not get twice. The library writes that data after the verdict
+// on the fake, and reports ErrFakeReachedServer before it, so the data has not
+// left when the error is seen; TestDesyncLinuxEarlyDataOnce checks this on the
+// wire. That nothing was read yet would prove nothing here.
+//
+// The redial is over, one way or the other, as soon as the hello was sent,
+// bytes were read by the application, or the first write was no TLS handshake;
+// the connection never changes after that.
 //
 // Until then a read is not handed to the application while the hello is being
 // written, since it may be the server's answer to the decoy, and the relay may
@@ -109,10 +115,7 @@ func (c *desyncConn) writeRedial(p []byte) (int, error) {
 	n, err := conn.Write(p)
 
 	if errors.Is(err, desync.ErrFakeReachedServer) {
-		if err = c.redialAndWrite(err); err == nil {
-			return len(p), nil
-		}
-		return 0, err
+		return c.redialAndWrite(n, len(p), err)
 	}
 	sent := err != nil
 	if tc, ok := conn.(interface{ FakeTTL() (int, bool) }); ok {
@@ -131,8 +134,9 @@ func (c *desyncConn) writeRedial(p []byte) (int, error) {
 }
 
 // redialAndWrite replaces the connection and writes the hello again. It is the
-// only attempt: whatever fails now is the result.
-func (c *desyncConn) redialAndWrite(cause error) error {
+// only attempt: whatever fails now is the result. n is what the failed write
+// of size bytes returned.
+func (c *desyncConn) redialAndWrite(n, size int, cause error) (int, error) {
 	r := c.redial
 	address := c.socket.RemoteAddr().String()
 	transformed, socket, err := r.connect(address)
@@ -143,13 +147,13 @@ func (c *desyncConn) redialAndWrite(cause error) error {
 		r.settle()
 		r.mu.Unlock()
 		log.Debugln("[desync] %s: %s: %v", r.name, address, err)
-		return err
+		return n, err
 	}
 	r.mu.Lock()
 	if r.closed {
 		r.mu.Unlock()
 		_ = transformed.Close()
-		return net.ErrClosed
+		return n, net.ErrClosed
 	}
 	c.Conn, c.socket = transformed, socket
 	r.replaced = true
@@ -160,13 +164,16 @@ func (c *desyncConn) redialAndWrite(cause error) error {
 	r.mu.Unlock()
 	log.Debugln("[desync] %s: the fake reached %s, connected again", r.name, address)
 
-	_, err = transformed.Write(hello)
+	n, err = transformed.Write(hello)
+	// Earlier writes were reported already. What this one sent counts also
+	// when it failed: it may include data that follows the hello.
+	n = max(n-(len(hello)-size), 0)
 
 	r.mu.Lock()
 	r.writing = false
 	r.settle()
 	r.mu.Unlock()
-	return err
+	return n, err
 }
 
 // connect dials within the time of an ordinary dial. The write deadline of the

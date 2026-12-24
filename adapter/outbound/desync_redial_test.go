@@ -188,6 +188,46 @@ func TestDesyncRedialOnlyOnce(t *testing.T) {
 	assert.Equal(t, int32(1), l.dials.Load())
 }
 
+// failingConn accepts some bytes and then fails.
+type failingConn struct {
+	net.Conn
+	accepts int
+}
+
+func (c *failingConn) Write(p []byte) (int, error) {
+	n, _ := c.Conn.Write(p[:min(c.accepts, len(p))])
+	return n, syscall.EPIPE
+}
+
+// When the second connection breaks after data that follows the hello was
+// sent, the caller must see that some of it left.
+func TestDesyncRedialReportsWhatWasSent(t *testing.T) {
+	early := []byte("early data")
+	first, last := testHello[:9], append(append([]byte(nil), testHello[9:]...), early...)
+	for name, tc := range map[string]struct{ accepts, want int }{
+		"nothing":            {0, 0},
+		"earlier write only": {5, 0},
+		"part of the hello":  {20, 11},
+		"part of the data":   {len(testHello) + 4, len(last) - len(early) + 4},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := newRedialLab(t, desync.ErrFakeReachedServer, nil)
+			l.conn.redial.dial = func(context.Context, string) (net.Conn, net.Conn, error) {
+				l.dials.Add(1)
+				return &failingConn{l.client2, tc.accepts}, l.client2, nil
+			}
+			_, err := l.conn.Write(first)
+			require.NoError(t, err)
+			n, err := l.conn.Write(last)
+			assert.ErrorIs(t, err, syscall.EPIPE)
+			assert.Equal(t, tc.want, n)
+			_, err = l.conn.Write(last)
+			assert.Error(t, err)
+			assert.Equal(t, int32(1), l.dials.Load())
+		})
+	}
+}
+
 func TestDesyncRedialFailedDial(t *testing.T) {
 	l := newRedialLab(t, desync.ErrFakeReachedServer, nil)
 	l.conn.redial.dial = func(context.Context, string) (net.Conn, net.Conn, error) {
