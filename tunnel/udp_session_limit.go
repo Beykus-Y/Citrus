@@ -106,8 +106,10 @@ type udpSession struct {
 	key     string // of the NAT table
 	sender  C.PacketSender
 
-	// ctx ends with the session, or when the limit closes it: a pending sniff,
-	// lookup or dial is given up then.
+	// ctx ends when the limit closes the session before its outbound is there: a
+	// pending sniff, lookup or dial is given up then. attach ends it and sets
+	// both to nil: nothing needs them any more, and with what hangs on it a
+	// context is a good part of what an open session weighs.
 	ctx    context.Context
 	cancel context.CancelFunc
 
@@ -140,7 +142,7 @@ func newUDPSession(metadata *C.Metadata) *udpSession {
 	return tunUDPSessions.newSession()
 }
 
-// context returns the context the session is set up with.
+// context returns the context the session is set up with, for use before attach.
 func (s *udpSession) context() context.Context {
 	if s == nil {
 		return context.Background()
@@ -221,6 +223,8 @@ func (s *udpSession) attach(pc C.PacketConn, metadata *C.Metadata) bool {
 	}
 	s.pc = pc
 	s.process = metadata.Process
+	s.cancel()
+	s.ctx, s.cancel = nil, nil
 	s.touch()
 	s.limiter.hold(s)
 	return true
@@ -251,9 +255,11 @@ func (s *udpSession) close() {
 	s.sender.Close()
 	s.mu.Lock()
 	s.closed = true
-	pc := s.pc
+	pc, cancel := s.pc, s.cancel
 	s.mu.Unlock()
-	s.cancel()
+	if cancel != nil {
+		cancel()
+	}
 	if pc != nil {
 		_ = pc.Close()
 	}
@@ -402,7 +408,9 @@ func (l *udpSessionLimiter) release(s *udpSession) {
 	l.held[last] = nil
 	l.held = l.held[:last]
 	s.index = -1
-	s.cancel()
+	if s.cancel != nil { // nobody else uses s any more, so without s.mu
+		s.cancel()
+	}
 	l.grantLocked()
 }
 
