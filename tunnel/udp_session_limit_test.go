@@ -145,13 +145,39 @@ func TestUDPSessionClosedWhileDialed(t *testing.T) {
 	assert.Zero(t, l.count())
 }
 
+// An open session keeps nothing of the context it was dialed with, whichever
+// way it ends.
+func TestUDPSessionDropsItsContext(t *testing.T) {
+	for _, byLimit := range []bool{true, false} {
+		l := newUDPSessionLimiter(1)
+		s, ok := openSession(l)
+		require.True(t, ok)
+		ctx := s.context()
+		require.NoError(t, ctx.Err())
+		pc := &closeCountingPacketConn{session: s}
+		require.True(t, s.attach(pc, &C.Metadata{}))
+		require.Error(t, ctx.Err())
+		require.Nil(t, s.ctx)
+		require.Nil(t, s.cancel)
+		s.release() // the dial
+		require.Equal(t, 1, l.count())
+		if byLimit {
+			_, ok = openSession(l)
+			require.True(t, ok)
+			require.Eventually(t, func() bool { return pc.closed.Load() == 1 }, 5*time.Second, time.Millisecond)
+		} else {
+			_ = pc.Close()
+			require.Zero(t, l.count())
+		}
+	}
+}
+
 func TestUDPSessionReleased(t *testing.T) {
 	l := newUDPSessionLimiter(4)
 	s, pc := limitedSession(t, l, 1)
 	s.retire()
 	s.release()
 	assert.Zero(t, l.count())
-	assert.Error(t, s.context().Err())
 	assert.Zero(t, pc.closed.Load(), "an ended session is not closed again")
 }
 
