@@ -6,6 +6,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"os"
 	"sync"
 	"time"
 )
@@ -20,6 +21,7 @@ import (
 // waiting for the server to speak first, as for SMTP: the fallback speaks.
 const (
 	probeFirst = time.Second
+	probeLook  = 50 * time.Millisecond // Citrus: see Read
 	probeIdle  = 3 * time.Second
 	probeMax   = 30 * time.Second
 	maxProbe   = 16 << 10
@@ -56,6 +58,13 @@ func (p *probe) Read(b []byte) (int, error) {
 		b = b[:n]
 	}
 	n, err := p.Conn.Read(b)
+	if n == 0 && len(p.sent) == 0 && errors.Is(err, os.ErrDeadlineExceeded) {
+		// Citrus: a read that starts after its deadline fails without a look
+		// at what has arrived. On a busy server that would take a client whose
+		// hello is already here for a silent one, so look once more.
+		p.SetReadDeadline(time.Now().Add(probeLook))
+		n, err = p.Conn.Read(b)
+	}
 	p.sent = append(p.sent, b[:n]...)
 	return n, err
 }
