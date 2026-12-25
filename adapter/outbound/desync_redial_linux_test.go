@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math/rand"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -24,12 +23,20 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// closeServer echoes over TLS on an address of its own loopback network: the
-// library remembers per network that the fake reaches the server, and each
-// test has to start without that.
+var loopbackNetworks atomic.Uint32
+
+// listenOwnNetwork listens on a loopback /24 that no other test of the process
+// used: the library remembers per network that the fake reaches the server, and
+// each test has to start without that.
+func listenOwnNetwork() (net.Listener, error) {
+	n := loopbackNetworks.Add(1)
+	return net.Listen("tcp", fmt.Sprintf("127.%d.%d.1:0", 1+(n>>8)%254, n&0xff))
+}
+
+// closeServer echoes over TLS.
 func closeServer(t *testing.T) (addr net.Addr, accepted *atomic.Int32) {
 	t.Helper()
-	ln, err := net.Listen("tcp", fmt.Sprintf("127.%d.%d.1:0", 1+rand.Intn(254), rand.Intn(256)))
+	ln, err := listenOwnNetwork()
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ln.Close() })
 	config := &tls.Config{Certificates: []tls.Certificate{selfSignedCert(t)}}
@@ -153,7 +160,7 @@ type recordingServer struct {
 // sent that the fake arrived, not while it holds the fake.
 func newRecordingServer(t *testing.T, lateAck bool) *recordingServer {
 	t.Helper()
-	ln, err := net.Listen("tcp", fmt.Sprintf("127.%d.%d.1:0", 1+rand.Intn(254), rand.Intn(256)))
+	ln, err := listenOwnNetwork()
 	require.NoError(t, err)
 	s := &recordingServer{addr: ln.Addr()}
 	s.wg.Add(1)
