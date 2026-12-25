@@ -321,8 +321,15 @@ func startRuntimeInbound(t *testing.T, in C.InboundListener) netip.AddrPort {
 	t.Cleanup(func() { listener.PatchInboundListeners(nil, tunnel.Tunnel, true) })
 	// An inbound with TCP and UDP takes a random TCP port and needs the same
 	// one for UDP, which may be in use or, on Windows, reserved: try others.
+	// Windows hands out the ports in order and reserves them in blocks of about
+	// a hundred, so the next try is some ports further on.
 	var addrs []string
 	for i := 0; i < 10 && len(addrs) == 0; i++ {
+		for range min(i, 1) * 50 {
+			l, err := net.Listen("tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			_ = l.Close()
+		}
 		listener.PatchInboundListeners(map[string]C.InboundListener{in.Name(): in}, tunnel.Tunnel, false)
 		addrs = splitAddrs(in.Address())
 	}
