@@ -41,6 +41,12 @@ func NewDialer(url, serverKey string, tc *tls.Config, dial func(ctx context.Cont
 	if dial != nil {
 		t.DialContext = dial
 	}
+	if !strings.HasPrefix(url, "https:") { // TLS says hello at once
+		dial := t.DialContext
+		t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return newLazyConn(ctx, func(ctx context.Context) (net.Conn, error) { return dial(ctx, network, addr) }), nil
+		}
+	}
 	return newDialer(url, serverKey, t)
 }
 
