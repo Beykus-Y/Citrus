@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"sync/atomic"
 
 	"github.com/metacubex/mihomo/adapter/inbound"
 	"github.com/metacubex/mihomo/common/pool"
@@ -16,7 +17,7 @@ type PacketConn struct {
 	addr   string
 	target socks5.Addr
 	proxy  string
-	closed bool
+	closed atomic.Bool
 }
 
 // RawAddress implements C.Listener
@@ -31,7 +32,7 @@ func (l *PacketConn) Address() string {
 
 // Close implements C.Listener
 func (l *PacketConn) Close() error {
-	l.closed = true
+	l.closed.Store(true)
 	return l.conn.Close()
 }
 
@@ -63,7 +64,7 @@ func NewUDP(addr, target, proxy string, lc C.InboundListenConfig, tunnel C.Tunne
 			n, remoteAddr, err := l.ReadFrom(buf)
 			if err != nil {
 				pool.Put(buf)
-				if sl.closed {
+				if sl.closed.Load() {
 					break
 				}
 				continue
