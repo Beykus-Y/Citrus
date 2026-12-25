@@ -1930,6 +1930,7 @@ proxies: # socks5
   #     seed: 0                  # 0: a new seed per connection; another value repeats the same cuts (tests, bug reports)
   #   fake:                      # Windows, Linux, Android (checked per connection): the first transmission of the prefix (or of the split piece ending at it) carries a low-TTL decoy
   #     ttl: 4                   # hop limit of the decoy; with auto-ttl the fallback (0: no fallback, the connection fails)
+  #                              # a ttl that reaches a close server: connected once more, later connections to that network go without a decoy (Linux, Android)
   #     auto-ttl: { delta: 1, min: 3, max: 20 } # TTL = hops to the server - delta, from the SYN-ACK; observable on Linux/Android over IPv6 only; {} = these defaults
   #     prefix: -1               # end of the fake piece after record splitting, negative from the end
   #     timeout: 3000            # ms for the native send
