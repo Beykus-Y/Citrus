@@ -2,7 +2,7 @@ package v2ray
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"net"
 
 	"github.com/metacubex/mihomo/component/ca"
@@ -92,7 +92,11 @@ func StreamTLSConn(ctx context.Context, conn net.Conn, cfg *TLSConfig) (net.Conn
 		return nil, err
 	}
 
-	if clientFingerprint, ok := tlsC.GetFingerprint(cfg.ClientFingerprint); ok {
+	clientFingerprintName := cfg.ClientFingerprint
+	if cfg.Reality != nil && clientFingerprintName == "" {
+		clientFingerprintName = tlsC.RealityDefaultFingerprint
+	}
+	if clientFingerprint, ok := tlsC.GetFingerprint(clientFingerprintName); ok {
 		if cfg.Reality != nil {
 			return tlsC.GetRealityConn(ctx, conn, clientFingerprint, tlsConfig.ServerName, cfg.Reality)
 		}
@@ -109,7 +113,7 @@ func StreamTLSConn(ctx context.Context, conn net.Conn, cfg *TLSConfig) (net.Conn
 		return tlsConn, nil
 	}
 	if cfg.Reality != nil {
-		return nil, errors.New("REALITY is based on uTLS, please set a client-fingerprint")
+		return nil, fmt.Errorf("REALITY is based on uTLS, client-fingerprint %q can't be used with it", cfg.ClientFingerprint)
 	}
 
 	err = cfg.ECH.ClientHandle(ctx, tlsConfig)

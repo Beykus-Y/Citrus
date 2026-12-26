@@ -39,6 +39,8 @@ type Fetcher[V any] struct {
 	// runs while the pull loop or the file watcher runs one of their own.
 	loadBufMutex sync.Mutex
 	backoff      slowdown.Backoff
+	// fallbackCheck, see SetFallbackCheck
+	fallbackCheck func(V) error
 }
 
 func (f *Fetcher[V]) Name() string {
@@ -129,6 +131,9 @@ func (f *Fetcher[V]) Update() (V, bool, error) {
 	f.loadBufMutex.Lock()
 	oldHash := f.hash
 	f.loadBufMutex.Unlock()
+	if vehicle, ok := f.vehicle.(*HTTPVehicle); ok && vehicle.HasFallback() {
+		return f.updateWithFallback(vehicle, oldHash)
+	}
 	buf, hash, err := f.vehicle.Read(f.ctx, oldHash)
 	if err != nil {
 		f.backoff.AddAttempt() // add a failed attempt to backoff
@@ -139,6 +144,46 @@ func (f *Fetcher[V]) Update() (V, bool, error) {
 	f.publishUpdate(same, err)
 	return contents, same, err
 }
+
+// updateWithFallback is Update for a vehicle with fallback addresses: a
+// document that does not parse, or that the content check refuses, moves on to
+// the next address like a failed download.
+func (f *Fetcher[V]) updateWithFallback(vehicle *HTTPVehicle, oldHash utils.HashType) (V, bool, error) {
+	var contents V
+	parsed := false
+	buf, hash, err := vehicle.ReadAccepted(f.ctx, oldHash, func(buf []byte, hash utils.HashType) error {
+		f.loadBufMutex.Lock()
+		defer f.loadBufMutex.Unlock()
+		if buf == nil || f.hash.Equal(hash) { // unchanged
+			return nil
+		}
+		v, err := f.parse(buf)
+		if err == nil && f.fallbackCheck != nil {
+			err = f.fallbackCheck(v)
+		}
+		if err == nil {
+			contents, parsed = v, true
+		}
+		return err
+	})
+	if err != nil {
+		f.backoff.AddAttempt() // one failed attempt, however many addresses
+		f.publishUpdate(false, err)
+		return lo.Empty[V](), false, err
+	}
+	contents, same, err := f.loadParsed(buf, hash, true, func() (V, error) {
+		if parsed {
+			return contents, nil
+		}
+		return f.parse(buf) // f.hash has changed since the check above
+	})
+	f.publishUpdate(same, err)
+	return contents, same, err
+}
+
+// SetFallbackCheck sets a check of a parsed document that decides, with
+// fallback addresses only, whether to take it or to try the next address.
+func (f *Fetcher[V]) SetFallbackCheck(check func(V) error) { f.fallbackCheck = check }
 
 // SetResourceType sets the kind of the resource ("proxy", "rule") that the
 // provider.update events report.
@@ -161,6 +206,11 @@ func (f *Fetcher[V]) SideUpdate(buf []byte) (V, bool, error) {
 }
 
 func (f *Fetcher[V]) loadBuf(buf []byte, hash utils.HashType, updateFile bool) (V, bool, error) {
+	return f.loadParsed(buf, hash, updateFile, func() (V, error) { return f.parse(buf) })
+}
+
+// loadParsed is loadBuf with the parsing of buf left to parse.
+func (f *Fetcher[V]) loadParsed(buf []byte, hash utils.HashType, updateFile bool, parse func() (V, error)) (V, bool, error) {
 	f.loadBufMutex.Lock()
 	defer f.loadBufMutex.Unlock()
 
@@ -178,7 +228,7 @@ func (f *Fetcher[V]) loadBuf(buf []byte, hash utils.HashType, updateFile bool) (
 		return lo.Empty[V](), true, nil
 	}
 
-	contents, err := f.parse(buf)
+	contents, err := parse()
 	if err != nil {
 		f.backoff.AddAttempt() // add a failed attempt to backoff
 		return lo.Empty[V](), false, err

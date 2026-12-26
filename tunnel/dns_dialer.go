@@ -70,7 +70,7 @@ func (d *DNSDialer) DialContext(ctx context.Context, network, addr string) (c ne
 				}
 				metadata.DstIP = dstIP
 			}
-			proxyAdapter, rule, err = resolveMetadata(metadata)
+			proxyAdapter, rule, err = resolveMetadata(ctx, metadata)
 			if err != nil {
 				return nil, err
 			}
@@ -167,7 +167,7 @@ func (d *DNSDialer) ListenPacket(ctx context.Context, network, addr string) (c n
 	var rule C.Rule
 	if proxyAdapter == nil {
 		if proxyName == DnsRespectRules {
-			proxyAdapter, rule, err = resolveMetadata(metadata)
+			proxyAdapter, rule, err = resolveMetadata(ctx, metadata)
 			if err != nil {
 				return nil, err
 			}

@@ -25,13 +25,15 @@ var (
 )
 
 func sudokuV2Options() (inbound.SudokuOption, outbound.SudokuOption) {
-	return inbound.SudokuOption{
+	in := inbound.SudokuOption{
 		Key:   sudokuV2ServerKey,
 		Users: []inbound.SudokuUser{{Key: sudokuV2Credential, Alias: "test"}},
-	}, outbound.SudokuOption{
+	}
+	out := outbound.SudokuOption{
 		Key:       sudokuV2UserKey,
 		ServerKey: sudokuV2ServerPub,
 	}
+	return in, out
 }
 
 // testInboundSudokuV2 runs the TCP tests through a version 2 inbound, and
@@ -154,8 +156,9 @@ func TestInboundSudokuV2_Basic(t *testing.T) {
 
 func TestInboundSudokuV2_Padding(t *testing.T) {
 	inboundOptions, outboundOptions := sudokuV2Options()
-	inboundOptions.PaddingRate = 0.2
-	outboundOptions.PaddingRate = 0.3
+	inRate, outRate := 0.2, 0.3
+	inboundOptions.PaddingRate = &inRate
+	outboundOptions.PaddingRate = &outRate
 	testInboundSudokuV2(t, inboundOptions, outboundOptions)
 }
 

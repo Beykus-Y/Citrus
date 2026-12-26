@@ -31,6 +31,7 @@ import (
 	"github.com/metacubex/mihomo/component/process"
 	"github.com/metacubex/mihomo/component/resolver"
 	"github.com/metacubex/mihomo/component/sniffer"
+	tlsC "github.com/metacubex/mihomo/component/tls"
 	"github.com/metacubex/mihomo/component/trie"
 	C "github.com/metacubex/mihomo/constant"
 	P "github.com/metacubex/mihomo/constant/provider"
@@ -76,6 +77,8 @@ type General struct {
 	KeepAliveInterval int                     `json:"keep-alive-interval"`
 	DisableKeepAlive  bool                    `json:"disable-keep-alive"`
 	UserStats         bool                    `json:"user-stats"`
+
+	ClientFingerprintPolicy string `json:"client-fingerprint-policy"`
 
 	LogFormat          log.LogFormat `json:"log-format"`
 	LogTimestampFormat string        `json:"log-timestamp-format"`
@@ -245,7 +248,41 @@ type Config struct {
 	TLS           *TLS
 	UserLimits    []statistic.UserLimit
 	Metrics       *Metrics
+	Failed        *FailedConnections
 	EgressGuard   *egress.Options
+}
+
+// FailedConnections is the `failed-connections` section; Size is 0 when it is
+// off.
+type FailedConnections struct {
+	Size   int
+	MaxAge time.Duration
+}
+
+type RawFailedConnections struct {
+	Enable bool `yaml:"enable" json:"enable"`
+	Size   int  `yaml:"size" json:"size"`
+	MaxAge int  `yaml:"max-age" json:"max-age"`
+}
+
+func parseFailedConnections(raw RawFailedConnections) (*FailedConnections, error) {
+	size, maxAge := raw.Size, time.Duration(raw.MaxAge)*time.Second
+	if raw.Size == 0 {
+		size = statistic.DefaultFailedSize
+	}
+	if raw.MaxAge == 0 {
+		maxAge = statistic.DefaultFailedMaxAge
+	}
+	if size < 0 || size > statistic.MaxFailedSize {
+		return nil, fmt.Errorf("failed-connections.size must be 1-%d", statistic.MaxFailedSize)
+	}
+	if raw.MaxAge < 0 || raw.MaxAge > int(statistic.MaxFailedMaxAge/time.Second) {
+		return nil, fmt.Errorf("failed-connections.max-age must be 1-%d seconds", int(statistic.MaxFailedMaxAge/time.Second))
+	}
+	if !raw.Enable {
+		return &FailedConnections{}, nil
+	}
+	return &FailedConnections{Size: size, MaxAge: maxAge}, nil
 }
 
 // Metrics is the `metrics` section and `health-without-auth`.
@@ -416,6 +453,7 @@ type RawTun struct {
 	ExcludeMACAddress                     []string       `yaml:"exclude-mac-address" json:"exclude-mac-address,omitempty"`
 	EndpointIndependentNat                bool           `yaml:"endpoint-independent-nat" json:"endpoint-independent-nat,omitempty"`
 	UDPTimeout                            int64          `yaml:"udp-timeout" json:"udp-timeout,omitempty"`
+	UDPSessionLimit                       int            `yaml:"udp-session-limit" json:"udp-session-limit,omitempty"`
 	ICMPTimeout                           int64          `yaml:"icmp-timeout" json:"icmp-timeout,omitempty"`
 	DisableICMPForwarding                 bool           `yaml:"disable-icmp-forwarding" json:"disable-icmp-forwarding,omitempty"`
 	CongestionController                  string         `yaml:"congestion-controller" json:"congestion-controller,omitempty"`
@@ -565,6 +603,7 @@ type RawConfig struct {
 	TCPConnectTimeout               int64                   `yaml:"tcp-connect-timeout" json:"tcp-connect-timeout"`
 	FindProcessMode                 process.FindProcessMode `yaml:"find-process-mode" json:"find-process-mode"`
 	GlobalClientFingerprint         string                  `yaml:"global-client-fingerprint" json:"global-client-fingerprint"`
+	ClientFingerprintPolicy         string                  `yaml:"client-fingerprint-policy" json:"client-fingerprint-policy"`
 	GlobalUA                        string                  `yaml:"global-ua" json:"global-ua"`
 	ETagSupport                     bool                    `yaml:"etag-support" json:"etag-support"`
 	KeepAliveIdle                   int                     `yaml:"keep-alive-idle" json:"keep-alive-idle"`
@@ -580,6 +619,7 @@ type RawConfig struct {
 	Listeners     []map[string]any          `yaml:"listeners" json:"listeners"`
 	UserLimits    []map[string]any          `yaml:"user-limits" json:"user-limits"`
 	Metrics       RawMetrics                `yaml:"metrics" json:"metrics"`
+	Failed        RawFailedConnections      `yaml:"failed-connections" json:"failed-connections"`
 	EgressGuard   RawEgressGuard            `yaml:"egress-guard" json:"egress-guard"`
 	Hosts         map[string]any            `yaml:"hosts" json:"hosts"`
 	DNS           RawDNS                    `yaml:"dns" json:"dns"`
@@ -786,6 +826,10 @@ func ParseRawConfig(rawCfg *RawConfig) (*Config, error) {
 	}
 	config.Controller = controller
 	config.Metrics = parseMetrics(rawCfg)
+	config.Failed, err = parseFailedConnections(rawCfg.Failed)
+	if err != nil {
+		return nil, err
+	}
 	egressGuard, err := parseEgressGuard(rawCfg)
 	if err != nil {
 		return nil, err
@@ -943,6 +987,10 @@ func parseGeneral(cfg *RawConfig) (*General, error) {
 	if cfg.GlobalClientFingerprint != "" {
 		log.Errorln("The `global-client-fingerprint` configuration is removed, please set `client-fingerprint` directly on the proxy instead")
 	}
+	fingerprintPolicy, err := tlsC.ParseFingerprintPolicy(cfg.ClientFingerprintPolicy)
+	if err != nil {
+		return nil, err
+	}
 	if cfg.VmessConfig != "" {
 		return nil, fmt.Errorf("vmess-config: %w", C.ErrVMessRemoved)
 	}
@@ -1001,6 +1049,8 @@ func parseGeneral(cfg *RawConfig) (*General, error) {
 		KeepAliveInterval: cfg.KeepAliveInterval,
 		DisableKeepAlive:  cfg.DisableKeepAlive,
 		UserStats:         cfg.UserStats,
+
+		ClientFingerprintPolicy: fingerprintPolicy.String(),
 
 		LogFormat:          cfg.LogFormat,
 		LogTimestampFormat: logTimestampFormat,
@@ -2038,6 +2088,10 @@ func parseIPV6(rawCfg *RawConfig) {
 }
 
 func parseTun(rawTun RawTun, dns *DNS, general *General) error {
+	if err := T.ValidateTUNUDPSessionLimit(rawTun.UDPSessionLimit); err != nil {
+		return fmt.Errorf("invalid tun udp-session-limit: %w", err)
+	}
+
 	tunAddressPrefix := dns.FakeIPRange
 	if !tunAddressPrefix.IsValid() {
 		tunAddressPrefix = netip.MustParsePrefix("198.18.0.1/16")
@@ -2087,6 +2141,7 @@ func parseTun(rawTun RawTun, dns *DNS, general *General) error {
 		ExcludeMACAddress:                     rawTun.ExcludeMACAddress,
 		EndpointIndependentNat:                rawTun.EndpointIndependentNat,
 		UDPTimeout:                            rawTun.UDPTimeout,
+		UDPSessionLimit:                       rawTun.UDPSessionLimit,
 		ICMPTimeout:                           rawTun.ICMPTimeout,
 		DisableICMPForwarding:                 rawTun.DisableICMPForwarding,
 		CongestionController:                  rawTun.CongestionController,

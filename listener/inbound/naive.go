@@ -106,3 +106,26 @@ func (n *Naive) Close() error {
 }
 
 var _ C.InboundListener = (*Naive)(nil)
+
+// Users implements constant.InboundUserUpdater
+func (n *Naive) Users() []C.InboundUser {
+	return listenerUsers(n.l, func() []C.InboundUser { return authUsers(n.config.Users) })
+}
+
+// SetUsers implements constant.InboundUserUpdater
+func (n *Naive) SetUsers(users []C.InboundUser) error {
+	return setListenerUsers(n.Name(), n.l, users)
+}
+
+// SameExceptUsers implements constant.InboundUserUpdater
+func (n *Naive) SameExceptUsers(config C.InboundConfig) bool {
+	// a configuration without users is an error, which starting it reports
+	other, ok := config.(*NaiveOption)
+	return ok && len(other.Users) > 0 && equalExceptUsers(n.config, other)
+}
+
+// InboundUsers implements constant.InboundUserLister
+func (n *Naive) InboundUsers() []string { return userNames(n.Users()) }
+
+var _ C.InboundUserUpdater = (*Naive)(nil)
+var _ C.InboundUserLister = (*Naive)(nil)

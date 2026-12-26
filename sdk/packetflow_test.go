@@ -2,6 +2,7 @@ package sdk
 
 import (
 	"encoding/json"
+	"net"
 	"net/netip"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 
 	C "github.com/metacubex/mihomo/constant"
 	LC "github.com/metacubex/mihomo/listener/config"
+	"github.com/metacubex/mihomo/tunnel"
 )
 
 func TestPacketFlowSettings(t *testing.T) {
@@ -120,4 +122,89 @@ func stalePacket() []byte {
 	p[2] = 0x45
 	p[5] = 20
 	return p
+}
+
+func TestPacketFlowUDPSessionLimitOnReload(t *testing.T) {
+	defer tunnel.SetTUNUDPSessionLimit(0)
+	defer Stop()
+	conf := "mode: direct\ndns:\n  enable: true\n  nameserver: [127.0.0.1:53]\ntun:\n  enable: true\n  auto-route: false\n  auto-detect-interface: false\n  udp-session-limit: 3\n"
+	flow, err := StartPacketFlow(conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := tunnel.TUNUDPSessionLimit(); got != 3 {
+		t.Fatalf("TUN session limit on Start = %d, want 3", got)
+	}
+	settings := flow.Settings()
+	if err := UpdateConfig(strings.Replace(conf, "udp-session-limit: 3", "udp-session-limit: 1", 1)); err != nil {
+		t.Fatal(err)
+	}
+	if got := tunnel.TUNUDPSessionLimit(); got != 1 {
+		t.Fatalf("TUN session limit on Reload = %d, want 1", got)
+	}
+	if flow.Settings() != settings || State() != "running" {
+		t.Fatal("changing the session limit recreated the host TUN")
+	}
+	server, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	// Drive the same core ingress as the platform TUN callback, with a real
+	// DIRECT UDP socket. A single packet from the same key must work again
+	// after Reset, not merely after a retry opens a new NAT session.
+	src := netip.MustParseAddrPort("198.18.0.1:41234")
+	send := func(payload string) {
+		t.Helper()
+		p := &sdkTUNTestPacket{data: []byte(payload), src: net.UDPAddrFromAddrPort(src), reply: make(chan string, 1)}
+		dst := server.LocalAddr().(*net.UDPAddr).AddrPort()
+		tunnel.Tunnel.HandleUDPPacket(p, &C.Metadata{Type: C.TUN, NetWork: C.UDP, SrcIP: src.Addr(), SrcPort: src.Port(), DstIP: dst.Addr(), DstPort: dst.Port()})
+		if err := server.SetReadDeadline(time.Now().Add(4 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		var buf [64]byte
+		n, peer, err := server.ReadFromUDP(buf[:])
+		if err != nil || string(buf[:n]) != payload {
+			t.Fatalf("first TUN datagram %q: %q, %v", payload, buf[:n], err)
+		}
+		if _, err := server.WriteToUDP([]byte(payload), peer); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case got := <-p.reply:
+			if got != payload {
+				t.Fatalf("wrong reply: %q", got)
+			}
+		case <-time.After(4 * time.Second):
+			t.Fatal("no reply to first TUN packet")
+		}
+	}
+	send("before-reset")
+	if err := ResetNetwork(); err != nil {
+		t.Fatal(err)
+	}
+	send("after-reset")
+	if got := tunnel.TUNUDPSessionLimit(); got != 1 {
+		t.Fatalf("TUN session limit after Reset = %d, want 1", got)
+	}
+	if err := UpdateConfig(strings.Replace(conf, "udp-session-limit: 3", "udp-session-limit: 0", 1)); err != nil {
+		t.Fatal(err)
+	}
+	if got := tunnel.TUNUDPSessionLimit(); got != tunnel.DefaultTUNUDPSessionLimit {
+		t.Fatalf("TUN session limit after default reload = %d", got)
+	}
+}
+
+type sdkTUNTestPacket struct {
+	data  []byte
+	src   net.Addr
+	reply chan string
+}
+
+func (p *sdkTUNTestPacket) Data() []byte        { return p.data }
+func (p *sdkTUNTestPacket) LocalAddr() net.Addr { return p.src }
+func (p *sdkTUNTestPacket) Drop()               {}
+func (p *sdkTUNTestPacket) WriteBack(b []byte, _ net.Addr) (int, error) {
+	p.reply <- string(b)
+	return len(b), nil
 }

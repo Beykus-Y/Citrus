@@ -356,7 +356,7 @@ func startLocked(cfg *config.Config, device tun.Tun, open func(LC.Tun, C.Tunnel,
 	}
 	// TUN creation is owned by this package to propagate actual errors; the
 	// executable path keeps its existing lifecycle completely unchanged.
-	cfg.General.Tun = LC.Tun{}
+	cfg.General.Tun = LC.Tun{UDPSessionLimit: cfg.General.Tun.UDPSessionLimit}
 	startLogCapture()
 	statistic.DefaultManager.ResetStatistic()
 	configActive = cfg
@@ -450,7 +450,7 @@ func UpdateConfig(yaml string) (err error) {
 		return errors.New("cannot disable internal DNS while TUN is active")
 	}
 	old := configActive
-	cfg.General.Tun = LC.Tun{}
+	cfg.General.Tun = LC.Tun{UDPSessionLimit: cfg.General.Tun.UDPSessionLimit}
 	configActive = cfg
 	// Internal provider loads need a fresh run; external admission remains suspended.
 	if err = beginFlows(); err != nil {

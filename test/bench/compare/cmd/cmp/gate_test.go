@@ -97,3 +97,66 @@ func TestGateRetryMissingCitrusValue(t *testing.T) {
 		t.Fatalf("retry %q with a missing Citrus value", retry)
 	}
 }
+
+func runGate(t *testing.T, dir string) (string, error) {
+	t.Helper()
+	base := filepath.Join(dir, "baseline.json")
+	bl := `{"tolerance": 0.2, "ratios": {"reality": {"ul1_mbps": 1.5}, "trojan": {"ul1_mbps": 1.5}}}`
+	if err := os.WriteFile(base, []byte(bl), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	summary := filepath.Join(dir, "summary.md")
+	os.Remove(summary)
+	err := cmdGate([]string{"-dir", dir, "-baseline", base, "-summary", summary})
+	b, rerr := os.ReadFile(summary)
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	return string(b), err
+}
+
+// A protocol of the baseline that nobody measured (the client did not start,
+// both servers failed) is not a pass.
+func TestGateBaselineProtocolNotMeasured(t *testing.T) {
+	dir := t.TempDir()
+	for rep := 1; rep <= 2; rep++ {
+		writeRun(t, dir, "citrus", "trojan", rep, 600)
+		writeRun(t, dir, "mihomo", "trojan", rep, 400)
+	}
+	if _, err := runGate(t, dir); err == nil {
+		t.Fatal("the gate passed without a single reality run")
+	}
+}
+
+// Nor is a protocol whose runs all came back without the number.
+func TestGateNoValueOnEitherSide(t *testing.T) {
+	dir := t.TempDir()
+	for rep := 1; rep <= 2; rep++ {
+		writeRun(t, dir, "citrus", "trojan", rep, 600)
+		writeRun(t, dir, "mihomo", "trojan", rep, 400)
+		writeRun(t, dir, "citrus", "reality", rep, 0)
+		writeRun(t, dir, "mihomo", "reality", rep, 0)
+	}
+	if _, err := runGate(t, dir); err == nil {
+		t.Fatal("the gate passed with no reality value on either side")
+	}
+}
+
+// One repetition of Citrus that fails is not covered up by the one that
+// worked.
+func TestGateFailedRepetition(t *testing.T) {
+	dir := t.TempDir()
+	for _, p := range []string{"reality", "trojan"} {
+		for rep := 1; rep <= 2; rep++ {
+			writeRun(t, dir, "mihomo", p, rep, 400)
+			mbps := 640.0
+			if p == "reality" && rep == 1 {
+				mbps = 0
+			}
+			writeRun(t, dir, "citrus", p, rep, mbps)
+		}
+	}
+	if _, err := runGate(t, dir); err == nil {
+		t.Fatal("the gate passed although a Citrus repetition has no value")
+	}
+}

@@ -45,6 +45,25 @@ Command line overrides apply on every reload. Pass the key with `-secret-file`: 
 
 mihomo clients skip the extra field. An app that works with both cores tells them apart by `core`, and takes the core for mihomo when the field is missing.
 
+## Failed connections
+
+`GET /connections` lists what is open now, so a connection that never opened is not in it: its error is only in the log. To look at such errors later, turn on a short history:
+
+```yaml
+failed-connections:
+  enable: true
+  size: 200
+  max-age: 600
+```
+
+`GET /connections/failed` then answers `{"failedTotal", "connections"}`, oldest first; `limit` keeps the newest ones. The entries have the fields of `/connections` (`id`, `metadata`, `start`, `chains`, `rule`, `rulePayload`) plus `error` and `durationMs`. `failedTotal` also counts the entries already dropped. `DELETE /connections/failed` clears the list. While the option is off, the request answers 404.
+
+The history shows which sites were visited, so it is off by default and holds little:
+
+- it lives in memory only, keeps `size` entries (200 by default, 1000 at most) for `max-age` seconds (600 by default, a day at most), and goes away when the option is turned off;
+- an entry has the destination and the inbound, but no client address, user or process. The payload of a rule about the client, such as `IN-USER` or `SRC-IP-CIDR`, is left out;
+- passwords, UUIDs, and the paths and queries of addresses are cut from the error text.
+
 ## Limits
 
 Every controller listener cuts off a client that has not sent its request headers or finished the TLS handshake in 10 seconds. It closes idle keep-alive connections after 2 minutes and accepts at most 256 KiB of headers. The streams are not limited in time.

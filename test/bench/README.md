@@ -45,6 +45,10 @@ lines for `utls`, `http` and `protobuf` in sync with the main `go.mod`.
   from the server's own address. Without IPv6 the harness falls back to
   `127.0.0.1` and sets `DISABLE_LOOPBACK_DETECTOR` for the server.
 
+`cmd/udpsat` is separate: many UDP sessions through the tunnel as a TUN sends
+them, without a TUN device. `compare/run.sh` runs it to compare revisions, see
+[compare/README.md](compare/README.md#comparing-citrus-revisions).
+
 Scenarios: `vless-reality-vision`, `vless-xhttp-stream-one`,
 `vless-xhttp-packet-up` (both XHTTP over REALITY, h2), `trojan-tls`,
 `hysteria2`, `ss2022` (`2022-blake3-aes-128-gcm`, multi-user) and `tuic-v5`.

@@ -20,6 +20,10 @@ import (
 // fails when its ratio falls more than the tolerance below the baseline's.
 // With -retry, a gate that failed on ratios alone names the protocols that
 // failed, for the workflow to measure them again and gate on all the runs.
+//
+// What was not measured does not pass: the gate also fails when a repetition
+// of Citrus has no value for a metric of the baseline, and when nothing was
+// measured for it at all. Failed runs are listed under the table.
 
 // gateKeys are the metrics the gate compares (see metrics in report.go).
 var gateKeys = []string{
@@ -42,7 +46,7 @@ func cmdGate(args []string) error {
 	write := fs.String("write", "", "write this run's ratios as a new baseline to this file")
 	summary := fs.String("summary", "", "append the markdown table to this file (e.g. $GITHUB_STEP_SUMMARY)")
 	tol := fs.Float64("tolerance", 0, "allowed drop of a ratio below the baseline's (0: the baseline's own, else 0.2)")
-	retry := fs.String("retry", "", "write to this file the protocols whose ratios failed (one line, space-separated); empty when the gate passed or Citrus lacks a value")
+	retry := fs.String("retry", "", "write to this file the protocols whose ratios failed (one line, space-separated); empty when the gate passed or something was not measured")
 	fs.Parse(args)
 
 	files, err := filepath.Glob(filepath.Join(*dir, "runs", "*.json"))
@@ -50,7 +54,8 @@ func cmdGate(args []string) error {
 		return err
 	}
 	runs := map[[2]string][]*result{} // proto, server
-	var protos []string
+	reps := map[string]map[int]bool{} // proto -> repetitions either server has a run of
+	var protos, failedRuns []string
 	for _, f := range files {
 		b, err := os.ReadFile(f)
 		if err != nil {
@@ -63,6 +68,11 @@ func cmdGate(args []string) error {
 		runs[[2]string{r.Proto, r.Server}] = append(runs[[2]string{r.Proto, r.Server}], &r)
 		if !slices.Contains(protos, r.Proto) {
 			protos = append(protos, r.Proto)
+			reps[r.Proto] = map[int]bool{}
+		}
+		reps[r.Proto][r.Rep] = true
+		if r.Error != "" {
+			failedRuns = append(failedRuns, fmt.Sprintf("%s / %s / rep %d: %s", r.Proto, r.Server, r.Rep, r.Error))
 		}
 	}
 	slices.SortFunc(protos, func(a, b string) int { return slices.Index(protoOrder, a) - slices.Index(protoOrder, b) })
@@ -82,6 +92,15 @@ func cmdGate(args []string) error {
 		}
 		sort.Float64s(v)
 		return median(v), len(v), true
+	}
+	// measured counts the runs that have the metric, whatever its value.
+	measured := func(p, s string, m metric) (n int) {
+		for _, r := range runs[[2]string{p, s}] {
+			if _, ok := m.get(r); ok {
+				n++
+			}
+		}
+		return n
 	}
 
 	var bl baseline
@@ -108,7 +127,14 @@ func cmdGate(args []string) error {
 	md.WriteString("Ratio: Citrus/mihomo for MB/s and conn/s, mihomo/Citrus for CPU and memory; above 1 = Citrus better.\n\n")
 	md.WriteString("| protocol | metric | Citrus | mihomo | ratio | baseline | vs baseline | |\n|---|---|---|---|---|---|---|---|\n")
 	var failed, failedProtos []string
-	missing := false // Citrus has no value where mihomo has one: its run failed
+	missing := false // something was not measured: a second measurement does not hide it
+	for p := range bl.Ratios {
+		if !slices.Contains(protos, p) {
+			failed = append(failed, p+": in the baseline, but there is no run of it")
+			missing = true
+		}
+	}
+	slices.Sort(failed)
 	for _, p := range protos {
 		for _, k := range gateKeys {
 			m := byKey[k]
@@ -116,6 +142,11 @@ func cmdGate(args []string) error {
 			c, nc, okc := med(p, "citrus", m)
 			h, nh, okh := med(p, "mihomo", m)
 			if !okc && !okh {
+				if hasBase && measured(p, "citrus", m)+measured(p, "mihomo", m) == 0 {
+					fmt.Fprintf(&md, "| %s | %s, %s | – | – | – | %.3f | – | FAIL (not measured) |\n", p, m.title, m.unit, want)
+					failed = append(failed, p+" "+k+": not measured on either server")
+					missing = true
+				}
 				continue
 			}
 			row := func(ratio, vs, status string) {
@@ -157,6 +188,12 @@ func cmdGate(args []string) error {
 			}
 			d := ratio/want - 1
 			status := "ok"
+			if got, want := measured(p, "citrus", m), len(reps[p]); got < want {
+				// the median of the others must not cover up a failed repetition
+				status = fmt.Sprintf("FAIL (%d of %d repetitions)", got, want)
+				failed = append(failed, fmt.Sprintf("%s %s: Citrus has a value in %d of %d repetitions", p, k, got, want))
+				missing = true
+			}
 			if d < -*tol {
 				status = "**FAIL**"
 				failed = append(failed, fmt.Sprintf("%s %s: ratio %.3f, baseline %.3f (%+.0f%%)", p, k, ratio, want, d*100))
@@ -171,6 +208,13 @@ func cmdGate(args []string) error {
 	if len(failed) > 0 {
 		md.WriteString("**Regressions:**\n\n")
 		for _, f := range failed {
+			md.WriteString("- " + f + "\n")
+		}
+		md.WriteString("\n")
+	}
+	if len(failedRuns) > 0 {
+		md.WriteString("**Failed runs:**\n\n")
+		for _, f := range failedRuns {
 			md.WriteString("- " + f + "\n")
 		}
 		md.WriteString("\n")
@@ -199,7 +243,7 @@ func cmdGate(args []string) error {
 		}
 	}
 	if len(failed) > 0 {
-		return fmt.Errorf("%d metric(s) regressed against the baseline", len(failed))
+		return fmt.Errorf("%d metric(s) regressed against the baseline or were not measured", len(failed))
 	}
 	return nil
 }

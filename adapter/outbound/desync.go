@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -33,6 +34,7 @@ const (
 // The library's defaults, shown in the API.
 const (
 	desyncDefaultFakeTimeout      = 3 * time.Second
+	desyncDefaultFakeHold         = 20 * time.Millisecond
 	desyncDefaultSplitWaitTimeout = 2 * time.Second
 )
 
@@ -62,6 +64,9 @@ type DesyncOption struct {
 	TLSRec     string `proxy:"tlsrec,omitempty"`
 	Split      string `proxy:"split,omitempty"`
 	SplitDelay int    `proxy:"split-delay,omitempty"` // milliseconds between split writes
+	// RecordVersion is the version in the headers of the TLS records that
+	// carry the ClientHello, "0x0301" to "0x0304"; empty keeps the client's.
+	RecordVersion string `proxy:"record-version,omitempty"`
 	// SplitWait is "sent" or "acked": before each further split piece, wait
 	// until the kernel reports the earlier bytes as transmitted or
 	// acknowledged. It is never replaced by a timed pause.
@@ -111,6 +116,10 @@ type DesyncFakeOption struct {
 	AutoTTL *DesyncAutoTTLOption `proxy:"auto-ttl,omitempty"`
 	Prefix  int                  `proxy:"prefix,omitempty"`  // after record fragmentation; negative counts from the end, 0 = -1
 	Timeout int                  `proxy:"timeout,omitempty"` // milliseconds for the native send; 0 = library default (3 s)
+	// Hold is how many milliseconds the fake bytes stay in place after the
+	// kernel reports them sent, since the segment may still wait in a local
+	// queue. Linux and Android; 0 = library default (20 ms).
+	Hold int `proxy:"hold,omitempty"`
 	// Decoy ClientHello: another server name (one drawn per connection;
 	// '*', '?' and '#' are random), fresh random values, built from the
 	// connection's own hello, started at a later byte.
@@ -226,6 +235,20 @@ func (d *Desync) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn,
 	dc := &desyncConn{Conn: desync.WrapConn(c, tcpOpts), socket: c}
 	if tcpOpts.Fake != nil {
 		dc.lastFakeTTL, dc.autoTTL = &d.lastFakeTTL, autoTTL
+		dc.redial = &desyncRedial{
+			name:    d.Name(),
+			changed: make(chan struct{}),
+			track:   d.loopBack.Track,
+			// The address of the first connection, so no name is resolved
+			// again, checked by the same filter.
+			dial: func(ctx context.Context, address string) (net.Conn, net.Conn, error) {
+				c, err := dialer.DialContext(ctx, "tcp", address, opts...)
+				if err != nil {
+					return nil, nil, err
+				}
+				return desync.WrapConn(c, tcpOpts), c, nil
+			},
+		}
 	}
 	return d.loopBack.NewConn(newDesyncConn(dc, d)), nil
 }
@@ -246,34 +269,44 @@ func (d *Desync) ListenPacketContext(ctx context.Context, metadata *C.Metadata) 
 	guard := egress.For(metadata)
 	if d.bindings != nil && guard == nil {
 		if owner, ok := d.bindingOwner(metadata); ok {
-			return d.listenBound(ctx, metadata, owner)
+			pc, err := d.listenBound(ctx, metadata, owner)
+			if !errors.Is(err, errDesyncBindingLimit) {
+				return pc, err
+			}
+			// too many sessions to track: this one gets an ordinary socket
 		}
 	}
-	pc, err := d.listenPacket(ctx, metadata)
+	out, err := d.listenDesync(ctx, metadata)
 	if err != nil {
 		return nil, err
 	}
-	var out net.PacketConn = pc
-	if d.udp != nil {
-		// The wrapper owns the socket for its whole lifetime: it changes the
-		// hop limit around the fake datagrams, so nothing may write to the
-		// socket beside it. Peer state lives with the socket and ends with it.
-		wrapped, err := desync.WrapPacketConn(pc, *d.udp)
-		if err != nil {
-			_ = pc.Close()
-			return nil, err
-		}
-		out = &desyncPacketConn{wrapped}
-		if metadata.Type != C.INNER {
-			// the controller's own probes are no application traffic
-			out = &desyncObservedPacketConn{PacketConn: out, activity: d.activity}
-		}
+	if d.udp != nil && metadata.Type != C.INNER {
+		// the controller's own probes are no application traffic
+		out = &desyncObservedPacketConn{PacketConn: out, activity: d.activity}
 	}
 	if guard != nil {
 		// outside the wrapper, so a blocked peer gets no fake datagrams either
 		out = egress.NewPacketConn(out, guard)
 	}
 	return d.loopBack.NewPacketConn(NewPacketConn(out, d)), nil
+}
+
+// listenDesync opens the socket of a UDP session to the resolved metadata,
+// with the burst of the udp option.
+func (d *Desync) listenDesync(ctx context.Context, metadata *C.Metadata) (net.PacketConn, error) {
+	pc, err := d.listenPacket(ctx, metadata)
+	if err != nil || d.udp == nil {
+		return pc, err
+	}
+	// The wrapper owns the socket for its whole lifetime: it changes the
+	// hop limit around the fake datagrams, so nothing may write to the
+	// socket beside it. Peer state lives with the socket and ends with it.
+	wrapped, err := desync.WrapPacketConn(pc, *d.udp)
+	if err != nil {
+		_ = pc.Close()
+		return nil, err
+	}
+	return &desyncPacketConn{wrapped}, nil
 }
 
 // ResolveUDP implements ProxyAdapter: DIRECT's resolution, then the default
@@ -359,12 +392,16 @@ func (d *Desync) MarshalJSON() ([]byte, error) {
 		"tlsrec":             desyncPositions(o.TLSRec),
 		"split":              desyncPositions(o.Split),
 		"split-delay":        o.SplitDelay.Milliseconds(),
+		"record-version":     nil,
 		"split-wait":         o.SplitWait.String(),
 		"split-wait-timeout": int64(0),
 		"disorder":           o.Disorder,
 		"oob":                nil,
 		"random":             nil,
 		"fake":               nil,
+	}
+	if o.RecordVersion != 0 {
+		tcp["record-version"] = fmt.Sprintf("%#04x", o.RecordVersion)
 	}
 	if o.SplitWait != desync.SplitWaitNone || o.Disorder {
 		timeout := o.SplitWaitTimeout
@@ -397,6 +434,7 @@ func (d *Desync) MarshalJSON() ([]byte, error) {
 			"auto-ttl":      nil,
 			"prefix":        fake.Prefix,
 			"timeout":       timeout.Milliseconds(),
+			"hold":          cmp.Or(fake.Hold, desyncDefaultFakeHold).Milliseconds(),
 			"sni":           append([]string{}, fake.SNI...),
 			"randomize":     fake.Randomize,
 			"from-original": fake.FromOriginal,
@@ -531,6 +569,13 @@ func (o DesyncOption) tcpOptions(caps desync.Capabilities) (opts desync.Options,
 	if opts.Split, err = parseDesyncPositions(o.Split); err != nil {
 		return opts, fmt.Errorf("split: %w", err)
 	}
+	if o.RecordVersion != "" {
+		v, err := strconv.ParseUint(o.RecordVersion, 0, 16)
+		if err != nil || v < 0x0301 || v > desync.VersionTLS13Record {
+			return opts, fmt.Errorf("record-version must be 0x0301 to 0x0304, not %q", o.RecordVersion)
+		}
+		opts.RecordVersion = uint16(v)
+	}
 	if r := o.Random; r != nil {
 		opts.Random = &desync.RandomOptions{Seed: r.Seed}
 		if opts.Random.TLSRec, err = parseDesyncRandomCuts("tlsrec", r.TLSRec); err != nil {
@@ -615,10 +660,15 @@ func (o DesyncOption) tcpOptions(caps desync.Capabilities) (opts desync.Options,
 		if err != nil {
 			return opts, err
 		}
+		hold, err := desyncMilliseconds("fake hold", f.Hold, desyncMaxFakeTimeout)
+		if err != nil {
+			return opts, err
+		}
 		opts.Fake = &desync.FakeOptions{
 			TTL:          f.TTL,
 			Prefix:       f.Prefix,
 			Timeout:      timeout,
+			Hold:         hold,
 			SNI:          f.SNI,
 			Randomize:    f.Randomize,
 			FromOriginal: f.FromOriginal,
@@ -639,6 +689,9 @@ func (o DesyncOption) tcpOptions(caps desync.Capabilities) (opts desync.Options,
 	}
 	if err := opts.Validate(); err != nil {
 		return opts, err
+	}
+	if inert := opts.InertPositions(); len(inert) > 0 {
+		log.Warnln("[desync] %s: these positions cut no ClientHello and do nothing: %s", o.Name, strings.Join(inert, ", "))
 	}
 	if len(conditional) > 0 {
 		log.Infoln("[desync] %s: %s on %s is verified per connection: a socket that cannot observe its unsent bytes fails the connection before anything is sent",
@@ -761,7 +814,7 @@ func newDesync(option DesyncOption, caps desync.Capabilities) (*Desync, error) {
 		return nil, err
 	}
 	if !tcp.Enabled() && udp == nil {
-		return nil, errors.New("set at least one of tlsrec, split, random, fake or udp")
+		return nil, errors.New("set at least one of tlsrec, split, random, record-version, fake or udp")
 	}
 	d := &Desync{
 		Direct: &Direct{
@@ -800,7 +853,8 @@ func newDesync(option DesyncOption, caps desync.Capabilities) (*Desync, error) {
 // not just the ClientHello: the native fake may still own the socket after
 // the hello was accepted, and an extra copy of the upload is cheap next to a
 // bypass. Reads are untouched by desync, so the reader is replaceable and the
-// relay reads the socket directly (splice of the download on Linux).
+// relay reads the socket directly (splice of the download on Linux), with a fake
+// once the ClientHello was sent (see desyncRedial).
 type desyncConn struct {
 	net.Conn          // *desync.Conn
 	socket   net.Conn // the dialed socket, for reading only
@@ -811,6 +865,10 @@ type desyncConn struct {
 	autoTTL     bool
 	reported    atomic.Bool
 	written     atomic.Bool
+
+	// With a fake: replaces Conn and socket once, see desyncRedial. Use
+	// current() to read them.
+	redial *desyncRedial
 }
 
 func newDesyncConn(dc *desyncConn, a C.ProxyAdapter) C.Conn {
@@ -822,7 +880,13 @@ func newDesyncConn(dc *desyncConn, a C.ProxyAdapter) C.Conn {
 }
 
 func (c *desyncConn) Write(p []byte) (int, error) {
-	n, err := c.Conn.Write(p)
+	var n int
+	var err error
+	if c.redial != nil && len(p) > 0 && !c.redial.settled.Load() {
+		n, err = c.writeRedial(p)
+	} else {
+		n, err = c.Conn.Write(p)
+	}
 	if c.lastFakeTTL != nil && len(p) > 0 && !c.reported.Load() {
 		c.reportFake(p)
 	}
@@ -834,7 +898,8 @@ func (c *desyncConn) Write(p []byte) (int, error) {
 // the hop limit recording that auto-ttl enabled is turned off then, as the
 // transformer does once it read the value.
 func (c *desyncConn) reportFake(p []byte) {
-	if tc, ok := c.Conn.(*desync.Conn); ok {
+	conn, socket := c.current()
+	if tc, ok := conn.(*desync.Conn); ok {
 		if ttl, auto := tc.FakeTTL(); ttl != 0 {
 			v := int32(ttl)
 			if auto {
@@ -848,24 +913,32 @@ func (c *desyncConn) reportFake(p []byte) {
 	if !c.written.Swap(true) && p[0] != 0x16 {
 		c.reported.Store(true)
 		if c.autoTTL {
-			desyncStopHopRecording(c.socket)
+			desyncStopHopRecording(socket)
 		}
 	}
 }
 
 // UpstreamReader implements network.WithUpstreamReader
-func (c *desyncConn) UpstreamReader() any { return c.socket }
+func (c *desyncConn) UpstreamReader() any {
+	_, socket := c.current()
+	return socket
+}
 
-// ReaderReplaceable implements network.ReaderWithUpstream
-func (c *desyncConn) ReaderReplaceable() bool { return true }
+func (c *desyncConn) Read(p []byte) (int, error) {
+	if c.redial == nil || c.redial.settled.Load() {
+		return c.Conn.Read(p)
+	}
+	return c.readRedial(p)
+}
 
 // CloseWrite half-closes the socket. A ClientHello still being assembled at
 // that point is incomplete and is dropped, as it would be on Close.
 func (c *desyncConn) CloseWrite() error {
-	if cw, ok := c.socket.(interface{ CloseWrite() error }); ok {
+	_, socket := c.current()
+	if cw, ok := socket.(interface{ CloseWrite() error }); ok {
 		return cw.CloseWrite()
 	}
-	return c.Conn.Close()
+	return c.Close()
 }
 
 // desyncPacketConn hides the *desync.PacketConn (and the socket under it)

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/metacubex/mihomo/adapter"
 	"github.com/metacubex/mihomo/adapter/provider"
 	"github.com/metacubex/mihomo/common/utils"
 	"github.com/metacubex/mihomo/component/eventbus"
@@ -136,13 +137,13 @@ func (c *Chain) healthCheck(ctx context.Context, url string, expectedStatus util
 func (c *Chain) check(ctx context.Context, url string, expectedStatus utils.IntRanges[uint16], timeout time.Duration, record bool) (chainState, map[string]uint16) {
 	delays := map[string]uint16{}
 	test := func(p C.Proxy) bool {
-		tctx := ctx
+		var delay uint16
+		var err error
 		if timeout > 0 {
-			var cancel context.CancelFunc
-			tctx, cancel = context.WithTimeout(ctx, timeout)
-			defer cancel()
+			delay, err = provider.URLTest(ctx, p, timeout, url, expectedStatus)
+		} else {
+			delay, err = p.URLTest(ctx, url, expectedStatus)
 		}
-		delay, err := p.URLTest(tctx, url, expectedStatus)
 		if err != nil || !p.AliveForTestUrl(url) {
 			return false
 		}
@@ -268,7 +269,7 @@ func (c *Chain) MarshalJSON() ([]byte, error) {
 	return json.Marshal(m)
 }
 
-func newChain(option *GroupCommonOption, hops []C.Proxy, expectedStatus utils.IntRanges[uint16]) (*Chain, error) {
+func newChain(option *GroupCommonOption, hops []C.Proxy, expectedStatus utils.IntRanges[uint16], transfer *adapter.TransferTest) (*Chain, error) {
 	if len(hops) < 2 {
 		return nil, fmt.Errorf("%s: a chain needs at least two hops", option.Name)
 	}
@@ -280,6 +281,9 @@ func newChain(option *GroupCommonOption, hops []C.Proxy, expectedStatus utils.In
 	}
 
 	hc := provider.NewHealthCheck(hops, option.URL, uint(option.TestTimeout), uint(option.Interval), option.Lazy, expectedStatus)
+	if transfer != nil {
+		hc.SetTransferTest(option.URL, *transfer)
+	}
 	pd, err := provider.NewCompatibleProvider(option.Name, hops, hc)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", option.Name, err)

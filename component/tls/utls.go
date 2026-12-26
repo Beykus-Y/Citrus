@@ -48,22 +48,25 @@ func GetFingerprint(clientFingerprint string) (UClientHelloID, bool) {
 		return UClientHelloID{}, false
 	}
 
-	if clientFingerprint == "random" {
-		fingerprint := randomFingerprint()
-		log.Debugln("use initial random HelloID:%s", fingerprint.Client)
-		return fingerprint, true
-	}
-
-	if fingerprint, ok := fingerprints[clientFingerprint]; ok {
-		log.Debugln("use specified fingerprint:%s", fingerprint.Client)
-		return fingerprint, true
-	} else {
+	fingerprint, ok := resolveFingerprint(clientFingerprint)
+	if !ok {
 		log.Warnln("wrong clientFingerprint:%s", clientFingerprint)
 		return UClientHelloID{}, false
 	}
+	log.Debugln("client-fingerprint %s is %s (policy: %s)", clientFingerprint, fingerprint.Str(), GetFingerprintPolicy())
+	return fingerprint, true
 }
 
-var randomFingerprint = once.OnceValue(func() UClientHelloID {
+// resolveFingerprint is lookupFingerprint that knows random as well.
+func resolveFingerprint(name string) (UClientHelloID, bool) {
+	if name == "random" {
+		name = randomFingerprint()
+	}
+	return lookupFingerprint(name)
+}
+
+// randomFingerprint picks a name once per process; the policy says what it sends.
+var randomFingerprint = once.OnceValue(func() string {
 	chooser, _ := weightedrand.NewChooser(
 		weightedrand.NewChoice("chrome", 6),
 		weightedrand.NewChoice("safari", 3),
@@ -71,11 +74,7 @@ var randomFingerprint = once.OnceValue(func() UClientHelloID {
 	)
 	initClient := chooser.Pick()
 	log.Debugln("initial random HelloID:%s", initClient)
-	fingerprint, ok := fingerprints[initClient]
-	if !ok {
-		log.Warnln("error in initial random HelloID:%s", initClient)
-	}
-	return fingerprint
+	return initClient
 })
 
 // The generic names follow the browsers: chrome is Chrome 155, firefox Firefox 156 (Firefox 160 and
@@ -83,9 +82,12 @@ var randomFingerprint = once.OnceValue(func() UClientHelloID {
 // edge Edge 157. Each of these carries an X25519MLKEM768 key share of its own. android (OkHttp on
 // Android 11) and 360 (360 Browser 7.5) are TLS 1.2 only, qq is QQ Browser 11.1. When a browser's
 // hello moves on, the generic name follows it and the old hello stays under a pinned name
-// (firefox148, edge85, ios14). For REALITY a fingerprint without X25519MLKEM768 is replaced by
-// chrome, see realityFingerprint.
+// (firefox148, edge85, ios14). auto is the newest hello that passes the REALITY matrix of
+// test/interop, for configs that don't care which browser it is. FingerprintPolicyCompatibility
+// gives the generic names their older hellos. For REALITY a fingerprint without X25519MLKEM768 is
+// replaced by chrome, see realityFingerprint.
 var fingerprints = map[string]UClientHelloID{
+	"auto":    utls.HelloChrome_155,
 	"chrome":  utls.HelloChrome_Auto,  // Chrome 155
 	"firefox": utls.HelloFirefox_Auto, // Firefox 156
 	"safari":  utls.HelloSafari_Auto,  // Safari 26.3
@@ -403,21 +405,32 @@ func BuildRemovedX25519MLKEM768HandshakeState(c *UConn) error {
 // ones have no X25519MLKEM768) is replaced by chrome, with a warning logged once per fingerprint:
 // grafting a key share onto its hello would give one that no browser sends.
 func realityFingerprint(fingerprint UClientHelloID, x25519MLKEM768 bool) UClientHelloID {
-	spec, err := utls.UTLSIdToSpec(fingerprint)
-	if err == nil && hasKeyShareExtension(&spec) && (!x25519MLKEM768 || !NeedX25519MLKEM768(&spec)) {
-		return fingerprint
-	}
-	if _, warned := realityReplacedFingerprints.LoadOrStore(fingerprint, struct{}{}); !warned {
-		reason := "has no X25519MLKEM768 key share, which REALITY servers since Xray v26.9.8 require"
-		if err != nil {
-			reason = "is unknown to utls: " + err.Error()
-		} else if !hasKeyShareExtension(&spec) {
-			reason = "is TLS 1.2 only, and REALITY needs TLS 1.3"
+	effective, reason := chooseRealityFingerprint(fingerprint, x25519MLKEM768)
+	if reason != "" {
+		if _, warned := realityReplacedFingerprints.LoadOrStore(fingerprint, struct{}{}); !warned {
+			log.Warnln("[REALITY] client fingerprint %s %s; sending the chrome one (%s) instead",
+				fingerprint.Str(), reason, effective.Str())
 		}
-		log.Warnln("[REALITY] client fingerprint %s %s; sending the chrome one (%s) instead",
-			fingerprint.Str(), reason, utls.HelloChrome_Auto.Str())
 	}
-	return utls.HelloChrome_Auto
+	return effective
+}
+
+// chooseRealityFingerprint is realityFingerprint without the log: reason says why fingerprint is
+// replaced, and is empty when it is not.
+func chooseRealityFingerprint(fingerprint UClientHelloID, x25519MLKEM768 bool) (effective UClientHelloID, reason string) {
+	spec, err := utls.UTLSIdToSpec(fingerprint)
+	switch {
+	case err != nil:
+		reason = "is unknown to utls: " + err.Error()
+	case !hasKeyShareExtension(&spec):
+		reason = "is TLS 1.2 only, and REALITY needs TLS 1.3"
+	case x25519MLKEM768 && NeedX25519MLKEM768(&spec):
+		reason = "has no X25519MLKEM768 key share, which REALITY servers since Xray v26.9.8 require"
+	default:
+		return fingerprint, ""
+	}
+	effective, _ = lookupFingerprint("chrome")
+	return effective, reason
 }
 
 // realityReplacedFingerprints holds the fingerprints realityFingerprint has warned about.

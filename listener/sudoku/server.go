@@ -20,6 +20,7 @@ import (
 	"github.com/metacubex/mihomo/listener/accept"
 	LC "github.com/metacubex/mihomo/listener/config"
 	"github.com/metacubex/mihomo/listener/fallback"
+	"github.com/metacubex/mihomo/listener/inbounduser"
 	"github.com/metacubex/mihomo/listener/inner"
 	"github.com/metacubex/mihomo/listener/sing"
 	"github.com/metacubex/mihomo/log"
@@ -82,6 +83,24 @@ func (l *Listener) Close() error {
 		errs = append(errs, l.server.Close())
 	}
 	return errors.Join(errs...)
+}
+
+// Users returns the current users of version 2 (Name = alias, or the UID in
+// hex, Secret = credential). Version 1 has none: it has one key.
+func (l *Listener) Users() []C.InboundUser {
+	if l.server == nil {
+		return nil
+	}
+	return l.server.Users()
+}
+
+// ReplaceUsers swaps the users of version 2 without closing the listener;
+// the sessions of the removed and changed users are closed.
+func (l *Listener) ReplaceUsers(users []C.InboundUser) (inbounduser.Change, error) {
+	if l.server == nil {
+		return inbounduser.Change{}, fmt.Errorf("%w: sudoku version 1 has one key and no users; version 2 takes users", C.ErrInboundUsersUnsupported)
+	}
+	return l.server.ReplaceUsers(users)
 }
 
 func (l *Listener) handleConn(conn net.Conn, tunnel C.Tunnel, additions ...inbound.Addition) {

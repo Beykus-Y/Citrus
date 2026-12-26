@@ -20,15 +20,36 @@ The full reference is [`docs/config.yaml`](https://github.com/getmikan/Citrus/bl
 | `user-stats` | Per-user traffic accounting for inbounds (on by default), see [User traffic](/Citrus/en/start/user-stats/). |
 | `user-limits` | Limits of inbound users: speed, connections, addresses, quota, expiry, see [User limits](/Citrus/en/start/user-limits/). |
 | `metrics`, `health-without-auth` | Prometheus metrics (`GET /metrics`) and the `/healthz`, `/readyz` probes, see [Metrics and health](/Citrus/en/start/metrics/). |
+| `failed-connections` | A short history of connections that could not be opened, see [Failed connections](/Citrus/en/start/controller/#failed-connections). |
 | `egress-guard` | Keeps the users of the server inbounds away from the private, local and cloud metadata addresses through `DIRECT` (on by default), see [Server without root](/Citrus/en/start/server-profile/#egress-guard). |
-| `tun` | The TUN device and network stack. On Windows see [TUN on Windows](#tun-on-windows). |
+| `tun` | The TUN device and network stack. `udp-session-limit` is how many UDP sessions all TUN inbounds together keep open (4096 by default, `0` means the default); past it the least recently active ones are closed. On Windows see [TUN on Windows](#tun-on-windows). |
 | `dns`, `hosts` | DNS servers (DNSCrypt v2 `sdns://` stamps included), fake IP, policies for DNS queries. |
 | `dns.serve-expired`, `dns.serve-expired-ttl`, `dns.serve-expired-client-timeout` | Serving expired cache entries while they refresh (RFC 8767). By default an expired entry is answered at once and refreshed in the background, as before. A TTL and a client timeout give RFC 8767 behaviour. |
 | `sniffer` | Domain detection from traffic (TLS, HTTP, QUIC) and BitTorrent detection for the `PROTOCOL` rule. `skip-threshold` sets after how many failures a destination is no longer sniffed. |
 | `proxies`, `proxy-groups`, `proxy-providers` | Outbound proxies, selection groups and remote proxy sets. A `type: chain` group builds a cascade, see [Chains](/Citrus/en/start/chains/). A `type: desync` proxy is a direct connection for networks with DPI filtering, see [Desync outbound](/Citrus/en/start/desync/). |
 | `rules`, `sub-rules`, `rule-providers` | Routing rules and remote rule sets. |
+| `fallback-urls` of an HTTP provider | Mirrors for the file of a proxy or rule provider, see [Provider mirrors](#provider-mirrors). |
 | `listeners`, `tunnels` | Extra inbounds, including server protocols. TCP listeners can listen on a unix socket (`listen: unix:/path`, with the mode set by `unix-mode`) and accept the [PROXY protocol](#proxy-protocol). |
 | `geox-url`, `geo-auto-update` | Where and how often to update geodata. |
+
+## Provider mirrors
+
+If the server with your subscription or rule list goes down, the core can take the file from another address:
+
+```yaml
+proxy-providers:
+  main:
+    type: http
+    url: https://sub.example.com/s/TOKEN
+    fallback-urls:
+      - https://mirror.example.net/s/TOKEN
+```
+
+`rule-providers` take the same option. The addresses are tried in order, up to 8, and every update starts from `url` again. The core moves on when there is no connection, the status is not 2xx, the file is larger than `size-limit`, or the file is not usable: a subscription without proxies, a rule list without rules, an HTML page. If no address works, the copy from the last update stays.
+
+`url` gets the usual 20 seconds, and all addresses together 60. `proxy`, `size-limit` and `header` hold for every address, except that the `Authorization`, `Proxy-Authorization` and `Cookie` headers go only to the scheme and host of `url`. Traffic and expiry shown for a subscription come from the address that was used. The log names the addresses by host only.
+
+This is about where the file comes from. The address that proxies are tested with is `health-check.url`.
 
 ## PROXY protocol
 
@@ -51,6 +72,32 @@ Set-NetIPInterface -InterfaceAlias "Wi-Fi" -Forwarding Disabled -WeakHostSend Di
 ```
 
 Sharing that connection through Mobile Hotspot or ICS stops working until the flags are turned on again.
+
+## Transfer check
+
+The usual health check passes as soon as the response headers arrive. Some networks let a connection open and then stop its data after the first tens of kilobytes, so a group keeps choosing a proxy that does not work. With `min-bytes` the check also downloads:
+
+```yaml
+proxy-groups:
+  - name: auto
+    type: url-test
+    use: [main]
+    url: https://files.example.com/64k.bin
+    interval: 300
+    min-bytes: 65536
+```
+
+| Option | What it sets |
+| --- | --- |
+| `min-bytes` | How much of the body has to arrive, 1–1048576. Without it the health check is the usual one. |
+| `stall` | The longest pause between reads in milliseconds, from 100 to `timeout`. By default 3000, or `timeout` if that is less. |
+| `timeout` | The limit of the usual test and of the download each, 5000 ms by default. |
+
+The options work in any group and in `health-check` of a proxy provider. `url` must be an https address of a file of at least `min-bytes`; the usual `generate_204` addresses have no body.
+
+The usual test runs first and gives the delay, and only a proxy that passed it downloads. That costs traffic: every check takes about `min-bytes` through every live proxy. The core runs at most 4 such downloads at once, however many groups are checked, so a check of many proxies takes longer. Waiting for a turn does not count against `timeout`.
+
+The check belongs to the address. Groups with the same `url` share it, with the largest `min-bytes`, and a delay test of that address through the controller downloads too. For a one-time check of one proxy there is the [transfer test](/Citrus/en/start/desync/#transfer-test).
 
 ## Rules at runtime
 

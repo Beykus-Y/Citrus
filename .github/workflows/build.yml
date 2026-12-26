@@ -268,6 +268,12 @@ jobs:
         go mod vendor
         tar -czf $GITHUB_WORKSPACE/vendor.tar.gz vendor
 
+    - name: No GEO databases in the packages
+      run: |
+        shopt -s nullglob
+        bash .github/scripts/check-no-geodata.sh citrus*.zip citrus*.deb citrus*.rpm citrus*.pkg.tar.zst vendor.tar.gz*
+      shell: bash
+
     - name: Save version
       run: |
         echo ${VERSION} > version.txt

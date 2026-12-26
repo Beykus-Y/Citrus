@@ -52,7 +52,7 @@ type SudokuOption struct {
 	AEADMethod         string                 `proxy:"aead-method,omitempty"`
 	PaddingMin         *int                   `proxy:"padding-min,omitempty"`
 	PaddingMax         *int                   `proxy:"padding-max,omitempty"`
-	PaddingRate        float64                `proxy:"padding-rate,omitempty"` // in [0, 1]
+	PaddingRate        *float64               `proxy:"padding-rate,omitempty"` // in [0, 1]; Citrus: nil when not set, see ResolvePaddingRate
 	TableType          string                 `proxy:"table-type,omitempty"`   // "prefer_ascii", "prefer_entropy", or directional "up_ascii_down_entropy"/"up_entropy_down_ascii"
 	EnablePureDownlink *bool                  `proxy:"enable-pure-downlink,omitempty"`
 	HTTPMask           *bool                  `proxy:"http-mask,omitempty"`
@@ -193,7 +193,7 @@ func NewSudoku(option SudokuOption) (*Sudoku, error) {
 	if legacy {
 		log.Infoln("[Sudoku] %s: padding-min and padding-max are deprecated, read as padding-rate %v", option.Name, rate)
 	}
-	option.PaddingRate = rate
+	option.PaddingRate = &rate
 	if option.ServerKey != "" {
 		return newSudokuV2(option)
 	}
@@ -206,7 +206,7 @@ func NewSudoku(option SudokuOption) (*Sudoku, error) {
 	if err != nil {
 		return nil, err
 	}
-	paddingRate := option.PaddingRate
+	paddingRate := rate
 	if paddingRate < 0 || paddingRate > 1 {
 		return nil, fmt.Errorf("padding-rate %v is outside [0, 1]", paddingRate)
 	}
@@ -500,8 +500,9 @@ func (s *Sudoku) listenPacket(ctx context.Context) (net.PacketConn, net.Addr, er
 }
 
 func newSudokuV2(option SudokuOption) (*Sudoku, error) {
-	if option.PaddingRate < 0 || option.PaddingRate > 1 {
-		return nil, fmt.Errorf("padding-rate %v is outside [0, 1]", option.PaddingRate)
+	paddingRate := *option.PaddingRate // set by NewSudoku
+	if paddingRate < 0 || paddingRate > 1 {
+		return nil, fmt.Errorf("padding-rate %v is outside [0, 1]", paddingRate)
 	}
 	udpMode := option.UDPMode
 	switch udpMode {
@@ -511,7 +512,7 @@ func newSudokuV2(option SudokuOption) (*Sudoku, error) {
 	default:
 		return nil, fmt.Errorf(`udp-mode: %q: "on", "off" or "force"`, udpMode)
 	}
-	hs, err := session.NewClient(option.ServerKey, option.Key, option.PaddingRate)
+	hs, err := session.NewClient(option.ServerKey, option.Key, paddingRate)
 	if err != nil {
 		return nil, fmt.Errorf("server-key or key: %w", err)
 	}

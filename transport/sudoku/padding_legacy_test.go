@@ -7,17 +7,22 @@ import (
 
 func TestResolvePaddingRate(t *testing.T) {
 	p := func(v int) *int { return &v }
+	r := func(v float64) *float64 { return &v }
 	for _, tc := range []struct {
 		name     string
-		rate     float64
+		rate     *float64
 		min, max *int
 		want     float64
 		legacy   bool
 		err      string
 	}{
 		{name: "nothing set", want: 0},
-		{name: "padding-rate alone", rate: 0.25, want: 0.25},
-		{name: "padding-rate wins over the pair", rate: 0.25, min: p(2), max: p(7), want: 0.25},
+		{name: "padding-rate alone", rate: r(0.25), want: 0.25},
+		{name: "padding-rate wins over the pair", rate: r(0.25), min: p(2), max: p(7), want: 0.25},
+		{name: "an explicit 0 alone", rate: r(0), want: 0},
+		{name: "an explicit 0 wins over the pair", rate: r(0), min: p(2), max: p(7), want: 0},
+		{name: "an explicit 0 wins over padding-max", rate: r(0), max: p(7), want: 0},
+		{name: "an explicit 0 wins over padding-min", rate: r(0), min: p(2), want: 0},
 		{name: "the Mikan panel's pair", min: p(2), max: p(7), want: 0.07, legacy: true},
 		{name: "padding-max alone", max: p(5), want: 0.05, legacy: true},
 		{name: "padding-min alone keeps the default max", min: p(5), want: 0.30, legacy: true},

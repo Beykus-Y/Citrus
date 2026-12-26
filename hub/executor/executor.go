@@ -31,6 +31,7 @@ import (
 	"github.com/metacubex/mihomo/component/resolver"
 	"github.com/metacubex/mihomo/component/resource"
 	"github.com/metacubex/mihomo/component/sniffer"
+	tlsC "github.com/metacubex/mihomo/component/tls"
 	"github.com/metacubex/mihomo/component/trie"
 	"github.com/metacubex/mihomo/component/updater"
 	"github.com/metacubex/mihomo/config"
@@ -112,6 +113,7 @@ func applyConfig(cfg *config.Config, force, embedded bool, beforeRunning func() 
 
 	updateExperimental(cfg.Experimental)
 	updateMetrics(cfg.Metrics)
+	updateFailedConnections(cfg.Failed)
 	updateEgressGuard(cfg.EgressGuard)
 	updateUsers(cfg.Users)
 	updateProxies(cfg.Proxies, cfg.Providers)
@@ -272,6 +274,8 @@ func GetGeneral() *config.General {
 		KeepAliveIdle:     int(keepalive.KeepAliveIdle() / time.Second),
 		DisableKeepAlive:  keepalive.DisableKeepAlive(),
 		UserStats:         statistic.UserStatsEnabled(),
+
+		ClientFingerprintPolicy: tlsC.GetFingerprintPolicy().String(),
 	}
 	general.LogFormat, general.LogTimestampFormat = log.Format()
 
@@ -316,6 +320,13 @@ func updateMetrics(c *config.Metrics) {
 	metrics.SetOptions(metrics.Options{Enable: c.Enable, PerUser: c.PerUser, HealthWithoutAuth: c.HealthWithoutAuth})
 }
 
+func updateFailedConnections(c *config.FailedConnections) {
+	if c == nil {
+		c = &config.FailedConnections{}
+	}
+	statistic.SetFailedHistory(c.Size, c.MaxAge)
+}
+
 func updateEgressGuard(o *egress.Options) {
 	if o == nil {
 		o = &egress.Options{Enable: true}
@@ -324,6 +335,9 @@ func updateEgressGuard(o *egress.Options) {
 }
 
 func updateTun(general *config.General) {
+	if err := tunnel.SetTUNUDPSessionLimit(general.Tun.UDPSessionLimit); err != nil {
+		log.Errorln("tun udp-session-limit: %s", err)
+	}
 	listener.ReCreateTun(general.Tun, tunnel.Tunnel)
 }
 
@@ -545,6 +559,8 @@ func updateGeneral(general *config.General, logging bool) {
 
 	adapter.UnifiedDelay.Store(general.UnifiedDelay)
 	statistic.SetUserStatsEnabled(general.UserStats)
+	fingerprintPolicy, _ := tlsC.ParseFingerprintPolicy(general.ClientFingerprintPolicy) // parseGeneral has checked it
+	tlsC.SetFingerprintPolicy(fingerprintPolicy)
 
 	dialer.DefaultInterface.Store(general.Interface)
 	dialer.DefaultRoutingMark.Store(int32(general.RoutingMark))

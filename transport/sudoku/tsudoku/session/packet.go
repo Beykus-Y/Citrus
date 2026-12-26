@@ -197,13 +197,13 @@ func (c *Client) PacketHello() (hello []byte, p *Packets, finish func(pkt []byte
 }
 
 // AcceptPacket verifies a client hello datagram and returns the server
-// hello to send back, the session and the user's UID.
-func (s *Server) AcceptPacket(hello []byte) (reply []byte, p *Packets, uid UID, err error) {
+// hello to send back, the session and its user.
+func (s *Server) AcceptPacket(hello []byte) (reply []byte, p *Packets, user User, err error) {
 	a, err := s.accept(bytes.NewReader(hello), udpPad(s.rate))
 	if err != nil {
-		return nil, nil, UID{}, err
+		return nil, nil, User{}, err
 	}
 	p = newPackets(sudoku.Keys{Up: a.c2s, Down: a.s2c}, sudoku.Down, a.layout, s.rate)
 	p.secret = a.export
-	return a.reply, p, a.uid, nil
+	return a.reply, p, a.user, nil
 }

@@ -173,6 +173,14 @@ func NewRuleSetProvider(name string, behavior P.RuleBehavior, format P.RuleForma
 		return rulesParse(bytes, newStrategy(behavior, parse), format)
 	}, onUpdate)
 	rp.Fetcher.SetResourceType("rule")
+	rp.Fetcher.SetFallbackCheck(func(strategy ruleStrategy) error {
+		// the parsers skip lines they do not know, so a wrong document often
+		// comes out as an empty rule set rather than as an error
+		if strategy.Count() == 0 {
+			return errNoRules
+		}
+		return nil
+	})
 
 	wrapper := &RuleSetProvider{
 		rp,
@@ -201,6 +209,7 @@ func newStrategy(behavior P.RuleBehavior, parse common.ParseRuleFunc) ruleStrate
 var (
 	ErrNoPayload     = errors.New("file must have a `payload` field")
 	ErrInvalidFormat = errors.New("invalid format")
+	errNoRules       = errors.New("file has no rules")
 )
 
 func rulesParse(buf []byte, strategy ruleStrategy, format P.RuleFormat) (ruleStrategy, error) {

@@ -22,6 +22,8 @@ import (
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
 	"github.com/metacubex/mihomo/component/ca"
 	"github.com/metacubex/mihomo/component/dialer"
+	"github.com/metacubex/mihomo/component/resolver"
+	"github.com/metacubex/mihomo/component/trie"
 	C "github.com/metacubex/mihomo/constant"
 	P "github.com/metacubex/mihomo/constant/provider"
 	R "github.com/metacubex/mihomo/rules"
@@ -45,6 +47,7 @@ type routeTestProxy struct {
 	leaf    C.Proxy
 	address string
 	packet  func() (net.PacketConn, error)
+	dialed  func(*C.Metadata)
 }
 
 func (p *routeTestProxy) Name() string                                  { return p.name }
@@ -57,7 +60,10 @@ func (p *routeTestProxy) Adapter() C.ProxyAdapter                       { return
 func (p *routeTestProxy) ResolveUDP(context.Context, *C.Metadata) error { return nil }
 func (p *routeTestProxy) DialOptions() []dialer.Option                  { return nil }
 
-func (p *routeTestProxy) DialContext(ctx context.Context, _ *C.Metadata) (C.Conn, error) {
+func (p *routeTestProxy) DialContext(ctx context.Context, m *C.Metadata) (C.Conn, error) {
+	if p.dialed != nil {
+		p.dialed(m)
+	}
 	c, err := (&net.Dialer{}).DialContext(ctx, "tcp", p.address)
 	if err != nil {
 		return nil, err
@@ -65,7 +71,10 @@ func (p *routeTestProxy) DialContext(ctx context.Context, _ *C.Metadata) (C.Conn
 	return outbound.NewConn(c, p), nil
 }
 
-func (p *routeTestProxy) ListenPacketContext(context.Context, *C.Metadata) (C.PacketConn, error) {
+func (p *routeTestProxy) ListenPacketContext(_ context.Context, m *C.Metadata) (C.PacketConn, error) {
+	if p.dialed != nil {
+		p.dialed(m)
+	}
 	pc, err := p.packet()
 	if err != nil {
 		return nil, err
@@ -388,4 +397,104 @@ func TestDesyncProfileProbeUDP(t *testing.T) {
 	remote.kind = C.Direct
 	_, out, raw = callProfileProbe(t, group, body)
 	assert.Equal(t, "reserve_direct", out.Code, raw)
+}
+
+// profileResolver gives another address at every lookup and counts them.
+type profileResolver struct {
+	resolver.Resolver
+	calls int
+}
+
+func (r *profileResolver) LookupIPv4(context.Context, string) ([]netip.Addr, error) {
+	r.calls++
+	return []netip.Addr{netip.AddrFrom4([4]byte{198, 51, 100, byte(r.calls)})}, nil
+}
+
+func (r *profileResolver) LookupIP(ctx context.Context, host string) ([]netip.Addr, error) {
+	return r.LookupIPv4(ctx, host)
+}
+
+func (r *profileResolver) Invalid() bool { return true }
+
+func withProfileDNS(t *testing.T, hosts map[string][]string) *profileResolver {
+	t.Helper()
+	r := &profileResolver{}
+	names := trie.New[resolver.HostValue]()
+	for name, ips := range hosts {
+		value := resolver.HostValue{}
+		for _, ip := range ips {
+			value.IPs = append(value.IPs, netip.MustParseAddr(ip))
+		}
+		require.NoError(t, names.Insert(name, value))
+	}
+	oldResolver, oldHosts := resolver.DefaultResolver, resolver.DefaultHosts
+	resolver.DefaultResolver, resolver.DefaultHosts = r, resolver.NewHosts(names)
+	t.Cleanup(func() { resolver.DefaultResolver, resolver.DefaultHosts = oldResolver, oldHosts })
+	return r
+}
+
+// The probe dials the address the route was chosen for. A name no rule had to
+// resolve goes to the server as a name.
+func TestDesyncProfileProbeDialsTheAddressOfTheRoute(t *testing.T) {
+	const host = "service.example.com"
+	status := http.StatusNoContent
+	var got *C.Metadata
+	remote := &routeTestProxy{name: "server", kind: C.WireGuard, udp: true, address: localTLSServer(t, &status, host), dialed: func(m *C.Metadata) { got = m.Clone() }}
+	proxies := desyncTestProxies()
+	proxies[remote.name] = remote
+	candidate := desyncTestOutbound(t, proxies, map[string]any{"name": "sites~split", "tlsrec": "1+s"})
+	group := desyncTestGroup(t, proxies, "select", "sites", candidate.Name(), "PASS")
+	body := `{"urls":["https://` + host + `/"]}`
+
+	t.Run("address rule", func(t *testing.T) {
+		dns := withProfileDNS(t, nil)
+		setDesyncTunnel(t, proxies, [3]string{"IP-CIDR", "198.51.100.1/32", remote.name}, [3]string{"MATCH", "", "DIRECT"})
+		_, out, raw := callProfileProbe(t, group, body)
+		require.True(t, out.OK, raw)
+		assert.Equal(t, "198.51.100.1", got.DstIP.String(), "the address the rule matched")
+		assert.Equal(t, host, got.Host, "a server that resolves names still gets the name")
+		assert.Equal(t, 1, dns.calls)
+	})
+	t.Run("name rule", func(t *testing.T) {
+		dns := withProfileDNS(t, nil)
+		setDesyncTunnel(t, proxies, [3]string{"DOMAIN", host, remote.name}, [3]string{"MATCH", "", "DIRECT"})
+		_, out, raw := callProfileProbe(t, group, body)
+		require.True(t, out.OK, raw)
+		assert.Equal(t, host, got.Host)
+		assert.False(t, got.DstIP.IsValid(), "resolved here: %s", got.DstIP)
+		assert.Zero(t, dns.calls)
+	})
+	t.Run("hosts", func(t *testing.T) {
+		dns := withProfileDNS(t, map[string][]string{host: {"203.0.113.1"}})
+		setDesyncTunnel(t, proxies, [3]string{"IP-CIDR", "203.0.113.0/24", remote.name}, [3]string{"MATCH", "", "DIRECT"})
+		_, out, raw := callProfileProbe(t, group, body)
+		require.True(t, out.OK, raw)
+		assert.Equal(t, "203.0.113.1:443", got.RemoteAddress(), "a connection goes to the address in hosts")
+		assert.Zero(t, dns.calls)
+	})
+}
+
+// The route of a UDP connection is chosen for the peer it has, not for
+// another address of its name.
+func TestDesyncProfileProbeUDPKeepsThePeer(t *testing.T) {
+	peer := newVoicePeer(t, "104.29.2.9:50003")
+	var got *C.Metadata
+	remote := &routeTestProxy{name: "server", kind: C.WireGuard, udp: true, packet: peer.packet, dialed: func(m *C.Metadata) { got = m.Clone() }}
+	proxies := desyncTestProxies()
+	proxies[remote.name] = remote
+	candidate := desyncTestOutbound(t, proxies, map[string]any{"name": "voice~split", "tlsrec": "1+s"})
+	group := desyncTestGroup(t, proxies, "select", "voice", candidate.Name(), "PASS")
+	setDesyncTunnel(t, proxies, [3]string{"IP-CIDR", "104.29.2.9/32", remote.name}, [3]string{"MATCH", "", "DIRECT"})
+	many := []string{"104.29.2.9"}
+	for i := 1; i < 200; i++ {
+		many = append(many, netip.AddrFrom4([4]byte{198, 51, 100, byte(i)}).String())
+	}
+	withProfileDNS(t, map[string][]string{"voice.example.com": many})
+	observeUDP(t, "voice", &C.Metadata{
+		NetWork: C.UDP, Type: C.TUN, Process: "Discord.exe", Host: "voice.example.com", DNSMode: C.DNSMapping,
+		SrcIP: netip.MustParseAddr("198.18.0.1"), SrcPort: 40001, DstIP: peer.publicPeer.Addr(), DstPort: peer.publicPeer.Port(),
+	}, group.Name())
+	_, out, raw := callProfileProbe(t, group, `{"target":"`+peer.publicPeer.String()+`"}`)
+	require.True(t, out.OK, raw)
+	assert.Equal(t, peer.publicPeer.String(), got.RemoteAddress())
 }

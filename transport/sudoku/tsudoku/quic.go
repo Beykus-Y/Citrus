@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/metacubex/mihomo/listener/inbounduser"
 	"github.com/metacubex/mihomo/transport/socks5"
 	"github.com/metacubex/mihomo/transport/sudoku/tsudoku/mux"
 	"github.com/metacubex/mihomo/transport/tuic/common"
@@ -130,8 +131,15 @@ func (s *Server) ServeUDP(pc net.PacketConn) error {
 			qc.CloseWithError(0, "")
 			continue
 		}
+		// Citrus: the connection ends when its user is removed or re-keyed.
+		release, ok := s.users.Bind(p.user, quicCloser{qc})
+		if !ok {
+			qc.CloseWithError(0, "")
+			continue
+		}
 		useBBR(qc)
-		go func(user string) {
+		go func(user *inbounduser.Entry) {
+			defer release()
 			for {
 				st, err := qc.AcceptStream(context.Background())
 				if err != nil {
@@ -144,16 +152,17 @@ func (s *Server) ServeUDP(pc net.PacketConn) error {
 }
 
 // serveQUIC serves a stream of a native UDP session as a mux stream.
-func (s *Server) serveQUIC(qc *quic.Conn, st *quic.Stream, user string) {
+func (s *Server) serveQUIC(qc *quic.Conn, st *quic.Stream, entry *inbounduser.Entry) {
 	var kind [1]byte
 	if _, err := io.ReadFull(st, kind[:]); err != nil {
 		abort(st)
 		return
 	}
+	user := entry.Name()
 	switch kind[0] {
 	case mux.KindStream:
 		a, err := socks5.ReadAddr0(st)
-		if err != nil {
+		if err != nil || entry.Revoked() {
 			abort(st)
 			return
 		}
