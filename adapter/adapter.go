@@ -195,10 +195,7 @@ func (p *Proxy) urlTest(ctx context.Context, timeout time.Duration, url string, 
 		}
 
 		p.alive.Store(alive)
-		p.history.Put(record)
-		if p.history.Len() > defaultHistoriesNum {
-			p.history.Pop()
-		}
+		p.history.PutBounded(record, defaultHistoriesNum)
 
 		state, _ := p.extra.LoadOrStoreFn(url, func() *internalProxyState {
 			return &internalProxyState{
@@ -213,10 +210,7 @@ func (p *Proxy) urlTest(ctx context.Context, timeout time.Duration, url string, 
 		}
 
 		state.alive.Store(alive)
-		state.history.Put(record)
-		if state.history.Len() > defaultHistoriesNum {
-			state.history.Pop()
-		}
+		state.history.PutBounded(record, defaultHistoriesNum)
 
 	}()
 
