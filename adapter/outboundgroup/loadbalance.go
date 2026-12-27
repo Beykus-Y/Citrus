@@ -127,6 +127,7 @@ func (lb *LoadBalance) DialContext(ctx context.Context, metadata *C.Metadata) (c
 		c.AppendToChains(lb)
 	} else {
 		lb.onDialFailed(proxy.Type(), err, lb.healthCheck)
+		err = &C.GroupDialError{Group: lb.Name(), Proxy: proxy, Err: err}
 	}
 
 	if N.NeedHandshake(c) {
@@ -144,14 +145,13 @@ func (lb *LoadBalance) DialContext(ctx context.Context, metadata *C.Metadata) (c
 
 // ListenPacketContext implements C.ProxyAdapter
 func (lb *LoadBalance) ListenPacketContext(ctx context.Context, metadata *C.Metadata) (pc C.PacketConn, err error) {
-	defer func() {
-		if err == nil {
-			pc.AppendToChains(lb)
-		}
-	}()
-
 	proxy := lb.Unwrap(metadata, true)
-	return proxy.ListenPacketContext(ctx, metadata)
+	pc, err = proxy.ListenPacketContext(ctx, metadata)
+	if err != nil {
+		return nil, &C.GroupDialError{Group: lb.Name(), Proxy: proxy, Err: err}
+	}
+	pc.AppendToChains(lb)
+	return pc, nil
 }
 
 // SupportUDP implements C.ProxyAdapter
