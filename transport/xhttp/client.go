@@ -44,6 +44,10 @@ type TransportMaker func() http.RoundTripper
 // so the same number is used here as a sanity limit that a well-behaved peer never reaches.
 const packetUpMaxInflightPosts = 30
 
+// lostUploadTimeout is how long a packet-up connection waits for more data
+// from the server after one of its uploads failed.
+var lostUploadTimeout = 30 * time.Second
+
 type PacketUpWriter struct {
 	ctx                  context.Context
 	cancel               context.CancelFunc
@@ -62,7 +66,8 @@ type PacketUpWriter struct {
 	closed               bool
 	inflight             sync.WaitGroup
 	inflightSem          chan struct{}
-	waitResponse         bool // wait for each response before the next request (HTTP/1.1)
+	waitResponse         bool   // wait for each response before the next request (HTTP/1.1)
+	onLost               func() // called when an upload failed: the server never gets the rest of the stream
 }
 
 func (c *PacketUpWriter) Write(b []byte) (int, error) {
@@ -120,6 +125,9 @@ func (c *PacketUpWriter) flush() {
 	c.buf = c.buf[:0] // reset buffer
 	if err != nil {
 		c.flushErr = err
+		if !c.closed && c.onLost != nil {
+			c.onLost()
+		}
 		return
 	}
 }
@@ -227,6 +235,9 @@ func (c *PacketUpWriter) setError(err error) {
 	if c.flushErr == nil && !c.closed {
 		c.flushErr = err
 		c.writeCond.Broadcast()
+		if c.onLost != nil {
+			c.onLost()
+		}
 	}
 	c.writeMu.Unlock()
 	c.cancel()
@@ -744,6 +755,10 @@ func (c *Client) DialPacketUp(ctx context.Context) (net.Conn, error) {
 	stop := contextutils.AfterFunc(ctx, reqCancel) // temporarily connect ctx with reqCtx when dialing
 	defer stop()                                   // disconnect ctx with reqCtx after dialing
 
+	wrc := NewWaitReadCloser()
+	download := &lostUploadReader{ReadCloser: wrc, timeout: lostUploadTimeout, abort: reqCancel}
+	writer.onLost = download.uploadLost
+
 	addrCtx := httputils.NewAddrContext(&conn.NetAddr, reqCtx)
 	downloadCtx := httptrace.WithClientTrace(addrCtx, &httptrace.ClientTrace{
 		GotConn: func(info httptrace.GotConnInfo) {
@@ -774,8 +789,6 @@ func (c *Client) DialPacketUp(ctx context.Context) (net.Conn, error) {
 	}
 	downloadReq.Host = downloadCfg.Host
 
-	wrc := NewWaitReadCloser()
-
 	go func() {
 		resp, err := downloadTransport.RoundTrip(downloadReq)
 		if err != nil {
@@ -800,7 +813,7 @@ func (c *Client) DialPacketUp(ctx context.Context) (net.Conn, error) {
 		return nil, err
 	}
 
-	conn.reader = wrc
+	conn.reader = download
 	conn.onClose = func() {
 		// uploadTransport already closed by writer
 		httputils.CloseTransport(downloadTransport)
@@ -808,6 +821,55 @@ func (c *Client) DialPacketUp(ctx context.Context) (net.Conn, error) {
 	}
 
 	return conn, nil
+}
+
+// lostUploadReader is the download of a packet-up connection. Once an upload is
+// lost the server waits for it forever, and so would a reader that waits for the
+// answer. The download itself still works and may bring what the server had to
+// send before, so only a Read that gets nothing for lostUploadTimeout ends it.
+type lostUploadReader struct {
+	io.ReadCloser
+	timeout time.Duration
+	abort   func()
+
+	mu      sync.Mutex
+	lost    bool
+	reading bool
+	timer   *time.Timer
+}
+
+func (r *lostUploadReader) Read(b []byte) (int, error) {
+	r.mu.Lock()
+	r.reading = true
+	r.armLocked()
+	r.mu.Unlock()
+
+	n, err := r.ReadCloser.Read(b)
+
+	r.mu.Lock()
+	r.reading = false
+	if r.timer != nil {
+		r.timer.Stop()
+		r.timer = nil
+	}
+	r.mu.Unlock()
+	return n, err
+}
+
+// uploadLost is PacketUpWriter.onLost.
+func (r *lostUploadReader) uploadLost() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.lost {
+		r.lost = true
+		r.armLocked()
+	}
+}
+
+func (r *lostUploadReader) armLocked() {
+	if r.lost && r.reading {
+		r.timer = time.AfterFunc(r.timeout, r.abort)
+	}
 }
 
 // WaitReadCloser is an io.ReadCloser that blocks on Read() until the underlying
