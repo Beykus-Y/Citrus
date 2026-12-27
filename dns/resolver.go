@@ -428,20 +428,36 @@ func (r *Resolver) ClearCache() {
 }
 
 func (r *Resolver) ResetConnection() {
+	r.resetConnection(map[dnsClient]struct{}{})
+}
+
+// resetConnection is ResetConnection that leaves out the clients in done and
+// adds those it resets: resolvers and policies share the client of a server, and
+// a second reset would only close the connection a new query has just made.
+func (r *Resolver) resetConnection(done map[dnsClient]struct{}) {
 	if r != nil {
+		reset := func(c dnsClient) {
+			c = unwrapClient(c)
+			if _, ok := done[c]; ok {
+				return
+			}
+			done[c] = struct{}{}
+			c.ResetConnection()
+		}
 		// The network changed: lookups still in flight went out on the old network and may never be
 		// answered. Forget them before resetting the clients, which can block (DoH waits for clientMu),
 		// so new requests start a fresh lookup right away instead of joining the old ones.
 		r.group.Reset()
 		for _, c := range r.main {
-			c.ResetConnection()
+			reset(c)
 		}
 		for _, c := range r.fallback {
-			c.ResetConnection()
+			reset(c)
 		}
-		if dr := r.defaultResolver; dr != nil {
-			dr.ResetConnection()
+		for _, p := range r.policy {
+			p.forEachClient(reset)
 		}
+		r.defaultResolver.resetConnection(done)
 		// Forget them again after: a lookup that started while the clients were being reset may be using
 		// a connection from before the change, and requests made after ResetConnection must not join it.
 		r.group.Reset()
@@ -558,9 +574,10 @@ func (rs Resolvers) ClearCache() {
 }
 
 func (rs Resolvers) ResetConnection() {
-	rs.Resolver.ResetConnection()
-	rs.ProxyResolver.ResetConnection()
-	rs.DirectResolver.ResetConnection()
+	done := map[dnsClient]struct{}{}
+	rs.Resolver.resetConnection(done)
+	rs.ProxyResolver.resetConnection(done)
+	rs.DirectResolver.resetConnection(done)
 }
 
 func NewResolverFromClient(client dnsClient) *Resolver {
