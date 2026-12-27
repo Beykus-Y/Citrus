@@ -29,6 +29,7 @@ type dnsOverTLS struct {
 
 	access      sync.Mutex
 	connections deque.Deque[net.Conn] // LIFO
+	generation  uint64                // of the connections; ResetConnection starts a new one
 }
 
 var _ dnsClient = (*dnsOverTLS)(nil)
@@ -59,9 +60,11 @@ func (t *dnsOverTLS) ExchangeContext(ctx context.Context, m *D.Msg) (*D.Msg, err
 
 			var conn net.Conn
 			isOldConn := true
+			var generation uint64
 
 			if !t.disableReuse {
 				t.access.Lock()
+				generation = t.generation
 				if t.connections.Len() > 0 {
 					conn = t.connections.PopBack()
 				}
@@ -96,13 +99,7 @@ func (t *dnsOverTLS) ExchangeContext(ctx context.Context, m *D.Msg) (*D.Msg, err
 			}
 
 			if !t.disableReuse {
-				t.access.Lock()
-				if t.connections.Len() >= maxOldDotConns {
-					oldConn := t.connections.PopFront()
-					go oldConn.Close() // close in a new goroutine, not blocking the current task
-				}
-				t.connections.PushBack(conn)
-				t.access.Unlock()
+				t.keepConn(conn, generation)
 			} else {
 				_ = conn.Close()
 			}
@@ -116,6 +113,22 @@ func (t *dnsOverTLS) ExchangeContext(ctx context.Context, m *D.Msg) (*D.Msg, err
 	case ret := <-ch:
 		return ret.msg, ret.err
 	}
+}
+
+// keepConn keeps conn for the next query, unless ResetConnection was called
+// since generation: conn is on the old network then.
+func (t *dnsOverTLS) keepConn(conn net.Conn, generation uint64) {
+	t.access.Lock()
+	defer t.access.Unlock()
+	if t.generation != generation {
+		go conn.Close() // close in a new goroutine, not blocking the current task
+		return
+	}
+	if t.connections.Len() >= maxOldDotConns {
+		oldConn := t.connections.PopFront()
+		go oldConn.Close() // close in a new goroutine, not blocking the current task
+	}
+	t.connections.PushBack(conn)
 }
 
 func (t *dnsOverTLS) dialContext(ctx context.Context) (net.Conn, error) {
@@ -148,6 +161,7 @@ func (t *dnsOverTLS) dialContext(ctx context.Context) (net.Conn, error) {
 func (t *dnsOverTLS) ResetConnection() {
 	if !t.disableReuse {
 		t.access.Lock()
+		t.generation++
 		for t.connections.Len() > 0 {
 			oldConn := t.connections.PopFront()
 			go oldConn.Close() // close in a new goroutine, not blocking the current task
