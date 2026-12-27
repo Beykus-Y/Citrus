@@ -198,7 +198,9 @@ func (i *ClientInstance) Handshake(conn net.Conn) (*CommonConn, error) {
 
 	if i.Seconds > 0 && seconds > 0 {
 		i.RWLock.Lock()
-		i.Expire = time.Now().Add(time.Duration(seconds) * time.Second)
+		// Round(0): by the wall clock, as the server. The monotonic clock may stop
+		// while the device sleeps, and the ticket would seem valid long after.
+		i.Expire = time.Now().Round(0).Add(time.Duration(seconds) * time.Second)
 		i.PfsKey = pfsKey
 		i.Ticket = encryptedTicket[:16]
 		i.RWLock.Unlock()
