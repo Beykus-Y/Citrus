@@ -791,6 +791,7 @@ func dialTCPConn(connCtx C.ConnContext) (C.Conn, context.CancelFunc) {
 							return
 						}
 					}
+					err = &C.ConnError{Chains: remoteConn.Chains(), ProviderChains: remoteConn.ProviderChains(), Err: err}
 					remoteConn = nil
 				}
 			}()
