@@ -1,6 +1,7 @@
 package statistic
 
 import (
+	"errors"
 	"regexp"
 	"strings"
 	"sync"
@@ -118,10 +119,21 @@ func (h *FailedHistory) Add(metadata *C.Metadata, rule C.Rule, proxy C.ProxyAdap
 		}
 	}
 	// As in TrackerInfo, from the proxy that was dialed to the outermost
-	// group. A group is followed to the proxy it picks now.
-	for p := proxy; p != nil; {
+	// group. A connection that failed in its handshake knows its chain. Else a
+	// group is followed to the proxy err names, or to the one it picks now.
+	p := proxy
+	var connErr *C.ConnError
+	if errors.As(err, &connErr) {
+		fc.Chain, fc.ProviderChain = connErr.Chains, connErr.ProviderChains
+		p = nil
+	}
+	for p != nil {
 		fc.Chain = append(C.Chain{p.Name()}, fc.Chain...)
 		fc.ProviderChain = append(C.Chain{p.ProxyInfo().ProviderName}, fc.ProviderChain...)
+		if picked := C.PickedBy(err, p.Name()); picked != nil {
+			p = picked
+			continue
+		}
 		next := p.Unwrap(metadata, false)
 		if next == nil {
 			break

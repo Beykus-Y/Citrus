@@ -69,7 +69,7 @@ func (d *dhcpClient) ExchangeContext(ctx context.Context, m *D.Msg) (msg *D.Msg,
 
 func (d *dhcpClient) ResetConnection() {
 	d.lock.Lock()
-	clients := append([]dnsClient(nil), d.clients...)
+	clients := d.clients // replaced, not changed, by a fetch
 	d.lock.Unlock()
 	for _, client := range clients {
 		client.ResetConnection()
