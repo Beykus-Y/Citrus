@@ -184,8 +184,10 @@ func (p *Proxy) urlTest(ctx context.Context, timeout time.Duration, url string, 
 
 	defer func() {
 		// Nothing learned about the proxy: the test had no turn, or the fake
-		// of a desync proxy waited behind those of other connections.
-		if err == errNoTransferSlot || errors.Is(err, desync.ErrFakeBusy) {
+		// of a desync proxy waited behind those of other connections, or the
+		// caller gave the test up.
+		if err == errNoTransferSlot || errors.Is(err, desync.ErrFakeBusy) ||
+			err != nil && errors.Is(ctx.Err(), context.Canceled) {
 			return
 		}
 		alive := err == nil

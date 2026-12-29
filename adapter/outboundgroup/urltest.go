@@ -71,7 +71,10 @@ func (u *URLTest) DialContext(ctx context.Context, metadata *C.Metadata) (c C.Co
 	c, err = proxy.DialContext(ctx, metadata)
 	if err == nil {
 		c.AppendToChains(u)
-	} else {
+		if !N.NeedHandshake(c) { // no first write to wait for
+			u.onDialSuccess()
+		}
+	} else if !callerGone(ctx) {
 		u.onDialFailed(proxy.Type(), err, u.healthCheck)
 	}
 
@@ -94,7 +97,7 @@ func (u *URLTest) ListenPacketContext(ctx context.Context, metadata *C.Metadata)
 	pc, err := proxy.ListenPacketContext(ctx, metadata)
 	if err == nil {
 		pc.AppendToChains(u)
-	} else {
+	} else if !callerGone(ctx) {
 		u.onDialFailed(proxy.Type(), err, u.healthCheck)
 	}
 
