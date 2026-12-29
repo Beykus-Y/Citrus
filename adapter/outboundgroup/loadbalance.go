@@ -126,7 +126,9 @@ func (lb *LoadBalance) DialContext(ctx context.Context, metadata *C.Metadata) (c
 	if err == nil {
 		c.AppendToChains(lb)
 	} else {
-		lb.onDialFailed(proxy.Type(), err, lb.healthCheck)
+		if !callerGone(ctx) {
+			lb.onDialFailed(proxy.Type(), err, lb.healthCheck)
+		}
 		err = &C.GroupDialError{Group: lb.Name(), Proxy: proxy, Err: err}
 	}
 
@@ -242,6 +244,14 @@ func strategyStickySessions(url string, keyOf keyFn) strategyFn {
 				return proxy
 			} else {
 				nowIdx = int(jumpHash(key+uint64(time.Now().UnixNano()), int32(length)))
+			}
+		}
+
+		// the random picks above can miss the available nodes
+		for i, proxy := range proxies {
+			if proxy.AliveForTestUrl(url) {
+				lruCache.Set(key, i)
+				return proxy
 			}
 		}
 

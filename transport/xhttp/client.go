@@ -105,7 +105,10 @@ func (c *PacketUpWriter) Write(b []byte) (int, error) {
 func (c *PacketUpWriter) flush() {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
+	c.flushLocked()
+}
 
+func (c *PacketUpWriter) flushLocked() {
 	defer c.writeCond.Broadcast() // wake up the waited Write() call
 
 	if c.timer != nil {
@@ -247,8 +250,8 @@ func (c *PacketUpWriter) Close() error {
 	ch := make(chan struct{})
 	go func() { // flush in the background
 		defer close(ch)
-		c.flush()
 		c.writeMu.Lock()
+		c.flushLocked() // under the lock closed is set with: a Write in between would lose its data
 		c.closed = true // no more requests, so waiting for the in-flight ones is safe
 		if c.flushErr == nil {
 			c.flushErr = net.ErrClosed
@@ -487,7 +490,7 @@ func (c *Client) DialStreamOne(ctx context.Context) (net.Conn, error) {
 		Path:     c.cfg.NormalizedPath(),
 		RawQuery: c.cfg.NormalizedQuery(),
 	}
-	pr, pw := io.Pipe()
+	pr, pw := httputils.NewUploadPipe()
 
 	conn := &Conn{writer: pw}
 
@@ -592,7 +595,7 @@ func (c *Client) DialStreamUp(ctx context.Context) (net.Conn, error) {
 		Path:     downloadCfg.NormalizedPath(),
 		RawQuery: downloadCfg.NormalizedQuery(),
 	}
-	pr, pw := io.Pipe()
+	pr, pw := httputils.NewUploadPipe()
 
 	conn := &Conn{writer: pw}
 

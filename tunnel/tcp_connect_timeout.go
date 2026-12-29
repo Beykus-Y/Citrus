@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/metacubex/mihomo/common/atomic"
+	"github.com/metacubex/mihomo/component/dialer"
 	C "github.com/metacubex/mihomo/constant"
 )
 
@@ -35,7 +36,9 @@ func SetTCPConnectTimeout(milliseconds int64) error {
 	if err := ValidateTCPConnectTimeout(milliseconds); err != nil {
 		return err
 	}
-	tcpConnectTimeout.Store(time.Duration(milliseconds) * time.Millisecond)
+	timeout := time.Duration(milliseconds) * time.Millisecond
+	tcpConnectTimeout.Store(timeout)
+	dialer.SetConnectBudget(timeout)
 	return nil
 }
 

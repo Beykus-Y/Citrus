@@ -72,7 +72,7 @@ func (c *Chain) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn, 
 	conn, err := last.DialContext(ctx, metadata)
 	if err == nil {
 		conn.AppendToChains(c)
-	} else {
+	} else if !callerGone(ctx) {
 		c.onDialFailed(last.Type(), err, c.GroupBase.healthCheck)
 	}
 	return conn, err
