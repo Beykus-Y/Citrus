@@ -21,7 +21,9 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/metacubex/mihomo/adapter"
@@ -104,13 +106,37 @@ func getProxyTransfer(w http.ResponseWriter, r *http.Request) {
 	if errors.As(err, &te) {
 		got = te.Bytes
 	}
-	status, message := http.StatusServiceUnavailable, err.Error()
+	reason := transferFailure(err)
+	status, message := http.StatusServiceUnavailable, reason
 	if ctx.Err() != nil && !errors.Is(err, adapter.ErrTransferStalled) {
-		status, message = http.StatusGatewayTimeout, fmt.Sprintf("transfer test timed out after %d ms: %v", timeoutMS, err)
+		status, message = http.StatusGatewayTimeout, fmt.Sprintf("transfer test timed out after %d ms: %s", timeoutMS, reason)
 	}
 	log.Debugln("Transfer test for %s failed: %s", proxy.Name(), message)
 	render.Status(r, status)
-	render.JSON(w, r, render.M{"message": message, "bytes": got})
+	body := render.M{"message": message, "bytes": got}
+	if out.Stage != "" {
+		body["stage"] = out.Stage
+	}
+	render.JSON(w, r, body)
+}
+
+var urlInFailure = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s"'<>]+`)
+
+// transferFailure is the text of err without the addresses in it: that of the
+// request and that of a redirect can carry tokens, and the text goes to the log.
+func transferFailure(err error) string {
+	var urlErr *url.Error
+	for errors.As(err, &urlErr) && urlErr.Err != nil {
+		err = urlErr.Err
+	}
+	text := err.Error()
+	if strings.Contains(text, "failed to parse Location header") {
+		return "failed to parse Location header" // it is quoted, whatever it holds
+	}
+	if i := strings.Index(text, "malformed MIME header"); i >= 0 {
+		text = text[:i] + "malformed MIME header" // the same
+	}
+	return urlInFailure.ReplaceAllString(text, "<url>")
 }
 
 // ProxyTransfer runs one transfer test through p, any status accepted, and
