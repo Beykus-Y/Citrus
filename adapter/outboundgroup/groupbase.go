@@ -12,6 +12,7 @@ import (
 	"github.com/metacubex/mihomo/common/atomic"
 	"github.com/metacubex/mihomo/common/regexp2x"
 	"github.com/metacubex/mihomo/common/utils"
+	"github.com/metacubex/mihomo/component/dialer"
 	C "github.com/metacubex/mihomo/constant"
 	P "github.com/metacubex/mihomo/constant/provider"
 	"github.com/metacubex/mihomo/log"
@@ -287,19 +288,14 @@ func (gb *GroupBase) onDialFailed(adapterType C.AdapterType, err error, fn func(
 		}
 
 		gb.failedTestMux.Lock()
+		if gb.failedTimes > 0 && time.Since(gb.failedTime) > gb.failedWindow() {
+			gb.failedTimes = 0 // the old streak expired, this failure starts a new one
+		}
 		gb.failedTimes++
 		if gb.failedTimes == 1 {
-			log.Debugln("ProxyGroup: %s first failed", gb.Name())
 			gb.failedTime = time.Now()
-		} else {
-			if time.Since(gb.failedTime) > time.Duration(gb.testTimeout)*time.Millisecond {
-				gb.failedTimes = 0
-				gb.failedTestMux.Unlock()
-				return
-			}
-
-			log.Debugln("ProxyGroup: %s failed count: %d", gb.Name(), gb.failedTimes)
 		}
+		log.Debugln("ProxyGroup: %s failed count: %d", gb.Name(), gb.failedTimes)
 		trigger := gb.failedTimes >= gb.maxFailedTimes
 		gb.failedTestMux.Unlock()
 
@@ -308,6 +304,15 @@ func (gb *GroupBase) onDialFailed(adapterType C.AdapterType, err error, fn func(
 			fn()
 		}
 	}()
+}
+
+// failedWindow is the time in which maxFailedTimes failures are one streak.
+// Connections made one after another each wait for the whole dial timeout, so
+// it has to fit in: with the test timeout alone (both are 5 s by default) the
+// second failure always came too late, and the group stayed on a dead server.
+func (gb *GroupBase) failedWindow() time.Duration {
+	dial := max(dialer.ConnectBudget(), C.DefaultTCPTimeout)
+	return time.Duration(gb.testTimeout)*time.Millisecond + time.Duration(gb.maxFailedTimes-1)*dial
 }
 
 func (gb *GroupBase) healthCheck() {

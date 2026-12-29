@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/metacubex/mihomo/component/dialer"
 	C "github.com/metacubex/mihomo/constant"
 )
 
@@ -46,4 +47,12 @@ func TestFailuresInARow(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) { testFailedWindow(t, tc.max, tc.gap, tc.failures, tc.want) })
 	}
+}
+
+// tcp-connect-timeout makes one failure longer.
+func TestFailuresInARowWithALongDialTimeout(t *testing.T) {
+	dialer.SetConnectBudget(15 * time.Second)
+	defer dialer.SetConnectBudget(0)
+	testFailedWindow(t, 2, 15200*time.Millisecond, 2, true)
+	testFailedWindow(t, 2, 21*time.Second, 6, false)
 }
