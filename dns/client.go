@@ -41,6 +41,12 @@ func (c *client) ExchangeContext(ctx context.Context, m *D.Msg) (*D.Msg, error) 
 	}
 	defer conn.Close()
 
+	queryConn, stopResend := conn, func() {}
+	if network == "udp" {
+		queryConn, stopResend = resendUDP(conn)
+	}
+	defer stopResend()
+
 	// miekg/dns ExchangeContext doesn't respond to context cancel.
 	// this is a workaround
 	type result struct {
@@ -54,11 +60,12 @@ func (c *client) ExchangeContext(ctx context.Context, m *D.Msg) (*D.Msg, error) 
 			Timeout: 5 * time.Second,
 		}
 		dConn := &D.Conn{
-			Conn:    conn,
+			Conn:    queryConn,
 			UDPSize: dClient.UDPSize,
 		}
 
 		msg, _, err := dClient.ExchangeWithConn(m, dConn)
+		stopResend()
 
 		// Resolvers MUST resend queries over TCP if they receive a truncated UDP response (with TC=1 set)!
 		if msg != nil && msg.Truncated && network == "udp" {
