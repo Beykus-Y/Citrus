@@ -134,7 +134,7 @@ The delay test passes as soon as the response headers arrive. Some networks let 
 | `max-bytes` | How much to read, 1–1048576 (default 1048576). |
 | `stall` | The longest pause between reads, 100 ms up to `timeout` (default 3000). |
 
-The answer is `{"delay", "elapsed", "bytes", "status", "protocol"}`: milliseconds to the headers and to the end of the read, the bytes read, the HTTP status and version. A failure is a 503 (a 504 when `timeout` ran out) with `{"message", "bytes"}`: how much had arrived. Go code in the same process runs the same test with `route.ProxyTransfer`: the Mikan app for Android serves no controller.
+The answer is `{"delay", "elapsed", "bytes", "status", "protocol"}`: milliseconds to the headers and to the end of the read, the bytes read, the HTTP status and version. A failure is a 503 (a 504 when `timeout` ran out) with `{"message", "bytes", "stage"}`: the cause, how much had arrived and where the test stopped. `stage` is `dial` when the proxy itself did not connect, and `request` when it did but the address gave no good answer through it: only then is another address worth a try. Go code in the same process runs the same test with `route.ProxyTransfer`: the Mikan app for Android serves no controller.
 
 ### UDP probe
 

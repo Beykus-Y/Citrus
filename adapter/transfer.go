@@ -66,7 +66,15 @@ type TransferResult struct {
 	Bytes    int64  `json:"bytes"`
 	Status   int    `json:"status"`
 	Protocol string `json:"protocol"` // "HTTP/2.0" or "HTTP/1.1"
+	// Stage is where a test failed: TransferStageDial or TransferStageRequest.
+	// Empty for one that passed or did not get to the dial.
+	Stage string `json:"-"`
 }
+
+const (
+	TransferStageDial    = "dial"    // the proxy did not connect
+	TransferStageRequest = "request" // it did, the target gave no good answer through it
+)
 
 // TransferError is a test that failed after the headers; Bytes is how much of
 // the body arrived.
@@ -98,10 +106,16 @@ func Transfer(ctx context.Context, p C.Proxy, target *url.URL, o TransferOptions
 	if err != nil {
 		return out, err
 	}
+	var connected atomic.Bool // the dial can outlive a request that was canceled
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			m := metadata
-			return p.DialContext(ctx, &m)
+			conn, err := p.DialContext(ctx, &m)
+			if err != nil {
+				return nil, err
+			}
+			connected.Store(true)
+			return conn, nil
 		},
 		TLSClientConfig:     tlsConfig,
 		ForceAttemptHTTP2:   true, // ALPN h2, http/1.1
@@ -126,6 +140,10 @@ func Transfer(ctx context.Context, p C.Proxy, target *url.URL, o TransferOptions
 
 	start := time.Now()
 	resp, err := client.Do(req)
+	out.Stage = TransferStageDial
+	if connected.Load() {
+		out.Stage = TransferStageRequest
+	}
 	if err != nil {
 		return out, err
 	}
@@ -164,6 +182,7 @@ func Transfer(ctx context.Context, p C.Proxy, target *url.URL, o TransferOptions
 		}
 	}
 	out.Elapsed = transferMS(time.Since(start))
+	out.Stage = ""
 	return out, nil
 }
 
