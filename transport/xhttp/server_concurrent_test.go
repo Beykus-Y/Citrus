@@ -48,6 +48,8 @@ func TestServerHandlerSimultaneousDownloads(t *testing.T) {
 				t.Fatal("more than one download is served")
 			}
 		}
+		// its handler may not have started yet
+		require.Eventually(t, func() bool { return handlers.Load() > 0 }, 10*time.Second, time.Millisecond)
 		h.deleteSession("s", session)
 		require.Equal(t, http.StatusOK, <-status)
 		require.EqualValues(t, 1, handlers.Load())
@@ -131,6 +133,10 @@ func TestConcurrentWriteAndClose(t *testing.T) {
 						if err != nil {
 							assert.NoError(t, err)
 							return
+						}
+						// The others may be closed before a slow server gets to them.
+						for start := time.Now(); i == 0 && accepted.Load() == 0 && time.Since(start) < 10*time.Second; {
+							time.Sleep(time.Millisecond)
 						}
 						hammer(conn, time.Duration(i%7)*3*time.Millisecond)
 					}()

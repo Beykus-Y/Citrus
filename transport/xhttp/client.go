@@ -337,7 +337,7 @@ func NewTransport(dialRaw DialRawFunc, wrapTLS WrapTLSFunc, dialQUIC DialQUICFun
 				_ = raw.Close()
 				return nil, err
 			}
-			return wrapped, nil
+			return newReleasedConn(wrapped), nil
 		},
 		IdleConnTimeout: ConnIdleTimeout,
 		Protocols:       protocols,
